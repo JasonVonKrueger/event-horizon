@@ -5,10 +5,26 @@
 #define DISK_T bd.d[4].z
 #define JETS bd.d[4].w
 #define DISK_GAIN bd.d[5].x
+float lod(float freq, float foot) { return sat(1.6 - foot * freq * 2.2); }
 vec3 toBody(vec3 v) { return vec3(dot(bd.d[1].xyz, v), dot(bd.d[2].xyz, v), dot(bd.d[3].xyz, v)); }
 vec3 toWorld(vec3 v) { return bd.d[1].xyz * v.x + bd.d[2].xyz * v.y + bd.d[3].xyz * v.z; }
 
-vec4 diskSample(vec3 p, vec3 ray) {      // premultiplied emission, opacity
+// Sky behind the hole in a bent direction, with the companion star's disc in it. Because the star is found by the
+// bent ray, its arcs, second image and Einstein ring need no special handling.
+vec3 behind(vec3 w) {
+  vec3 c = textureLod(skyTex, equirectFromDir(w), 0.0).rgb * SKY_GAIN; float R = bd.d[6].w;
+  if (R > 0.0) {
+    float s = length(cross(w, bd.d[6].xyz)); float x = s / sin(R);
+    if (dot(w, bd.d[6].xyz) > 0.0 && x < 1.3) {
+      float edge = max(PXANG / R, 0.01), mu = sqrt(max(1.0 - x * x, 0.0004));
+      vec3 hot = pw(blackbody(bd.d[7].w * 0.97), vec3(1.7));
+      c += mix(bd.d[7].xyz, hot, 0.85) * pw(vec3(mu), vec3(0.42, 0.56, 0.78)) * 42.0 * smoothstep(1.0 + 0.5 * edge, 1.0 - 0.5 * edge, x);
+    }
+  }
+  return c;
+}
+
+vec4 diskSample(vec3 p, vec3 ray, float foot) {      // premultiplied emission, opacity
   float r = length(p.xy); if (r < DISK_IN || r > DISK_OUT) return vec4(0.0);
   float x = DISK_IN / r; float om = sqrt(0.5 / (r * r * r));       // Keplerian rate, c = r_s = 1
   // Shearing noise with two cross-faded phases so spirals never wind to infinity.
@@ -16,10 +32,11 @@ vec4 diskSample(vec3 p, vec3 ray) {      // premultiplied emission, opacity
   for (int k = 0; k < 2; k++) {
     float f = fract(T / per + 0.5 * float(k)); float a = ph - om * 55.0 * (f - 0.5) * per * 0.30;
     vec3 q = vec3(cos(a) * r, sin(a) * r, float(k) * 9.0 + floor(T / per + 0.5 * float(k)) * 5.0);
-    float s = 0.60 * noise3(vec3(r * 2.6, a * 1.5 + r * 0.25, q.z)) * 0.0 + 0.62 * noise3(q * vec3(0.55, 0.55, 1.0)) + 0.45 * noise3(q * vec3(1.6, 1.6, 1.0) + 7.0) + 0.30 * noise3(q * vec3(4.3, 4.3, 1.0) + 3.0) + 0.18 * noise3(q * vec3(10.0, 10.0, 1.0));
+    // Detail finer than a pixel fades out instead of turning into noise.
+    float s = 0.62 * lod(0.55, foot) * noise3(q * vec3(0.55, 0.55, 1.0)) + 0.45 * lod(1.6, foot) * noise3(q * vec3(1.6, 1.6, 1.0) + 7.0) + 0.30 * lod(4.3, foot) * noise3(q * vec3(4.3, 4.3, 1.0) + 3.0) + 0.18 * lod(10.0, foot) * noise3(q * vec3(10.0, 10.0, 1.0));
     n += s * (1.0 - abs(f * 2.0 - 1.0));
   }
-  float rings = 0.40 * noise3(vec3(r * 3.1, 1.0, 5.0)) + 0.26 * noise3(vec3(r * 9.0, 2.0, 5.0)) + 0.14 * noise3(vec3(r * 27.0, 3.0, 5.0));
+  float rings = 0.40 * lod(3.1, foot) * noise3(vec3(r * 3.1, 1.0, 5.0)) + 0.26 * lod(9.0, foot) * noise3(vec3(r * 9.0, 2.0, 5.0)) + 0.14 * lod(27.0, foot) * noise3(vec3(r * 27.0, 3.0, 5.0));
   float dens = sat(0.72 + 1.15 * n + 0.8 * rings);
   float edge = smoothstep(DISK_IN, DISK_IN * 1.12, r) * pw(1.0 - smoothstep(DISK_OUT * 0.30, DISK_OUT, r), 1.3);
   // Doppler and gravitational shift; ray points from the camera, so photons travel along -ray.
@@ -38,7 +55,7 @@ vec4 trace(vec2 frag, float jit) {
   if (b > 34.0) {
     // Weak field: deflection for a finite-distance observer, plus the second-order term.
     float al = (1.0 + mu) / b * (1.0 + 1.4726 / b) ; outd = normalize(d - bv / b * tan(al));
-    if (mu < 0.0 && b > DISK_OUT * 3.0) { if (al < 2e-4) return vec4(textureLod(skyTex, equirectFromDir(rd), 0.0).rgb * SKY_GAIN, 1.0); }
+    if (mu < 0.0 && b > DISK_OUT * 3.0) { if (al < 2e-4) return vec4(behind(rd), 1.0); }
   } else {
     vec3 p = cam, v = d; float h2 = dot(cross(p, v), cross(p, v)); float jet = 0.0;
     float esc = max(D * 1.2, 90.0);
@@ -52,7 +69,7 @@ vec4 trace(vec2 frag, float jit) {
       // Velocity Verlet on x'' = -1.5 h^2 x / r^5
       vec3 a = -1.5 * h2 * p / (r2 * r2 * r); vec3 pn = p + v * st + 0.5 * a * st * st;
       float rn2 = dot(pn, pn), rn = sqrt(rn2); vec3 an = -1.5 * h2 * pn / (rn2 * rn2 * rn); vec3 vn = v + 0.5 * (a + an) * st;
-      if (p.z * pn.z < 0.0) { float f = p.z / (p.z - pn.z); vec4 s = diskSample(mix(p, pn, f), mix(v, vn, f)); col += T * s.rgb; T *= 1.0 - s.a; }
+      if (p.z * pn.z < 0.0) { float f = p.z / (p.z - pn.z); vec3 rv = mix(v, vn, f); vec4 s = diskSample(mix(p, pn, f), rv, PXANG * D / max(sqrt(abs(rv.z) / length(rv)), 0.12)); col += T * s.rgb; T *= 1.0 - s.a; }
       // Thin hot corona hugging the disk, and optional polar outflow
       if (rn < DISK_OUT * 1.3) {
         float rc = length(pn.xy), hh = 0.05 * rc + 0.03; float glow = exp(-pn.z * pn.z / (hh * hh)) * smoothstep(DISK_IN * 0.85, DISK_IN * 1.3, rc) * smoothstep(DISK_OUT, DISK_OUT * 0.3, rc);
@@ -65,7 +82,7 @@ vec4 trace(vec2 frag, float jit) {
     col += vec3(0.30, 0.46, 1.0) * jet * 0.010 * JETS * DISK_GAIN;
     outd = normalize(v);
   }
-  if (!fell && T > 0.0) { vec3 w = toWorld(outd); col += T * textureLod(skyTex, equirectFromDir(w), 0.0).rgb * SKY_GAIN; }
+  if (!fell && T > 0.0) { vec3 w = toWorld(outd); col += T * behind(w); }
   return vec4(col, 1.0);
 }
 void main() {

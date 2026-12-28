@@ -2,10 +2,11 @@
 ENGINES = [(0, -33.2, 1.9), (-1.75, -33.2, -1.0), (1.75, -33.2, -1.0)]
 RINGS = [(-3.5, 13.5), (-15.5, 13.5)]
 
-# The cockpit touchscreen and the zones on it. name: (x, y, width, height) in pixels, origin bottom left.
-SCREEN_ATLAS = (2048, 488)
+# One texture holds every cockpit display. name: (x, y, width, height) in pixels, origin bottom left.
+SCREEN_ATLAS = (2048, 512)
 SCREENS = {
-    "wide": (0, 0, 2048, 488),
-    "flight": (0, 78, 430, 410), "warp": (430, 78, 370, 410), "nav": (800, 78, 448, 410),
-    "target": (1248, 78, 420, 410), "orbit": (1668, 78, 380, 410), "touch": (0, 0, 2048, 78),
+    "flight": (0, 102, 430, 410), "nav": (430, 102, 448, 410), "touch": (0, 0, 878, 102),
+    "warp": (878, 102, 370, 410), "target": (1248, 102, 420, 410), "orbit": (1668, 102, 380, 410),
 }
+# What each physical display shows, as a rectangle of the texture.
+PANELS = {"centre": (0, 0, 878, 512), "left": SCREENS["warp"], "right": SCREENS["target"], "tablet": SCREENS["orbit"]}

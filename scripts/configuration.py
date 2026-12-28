@@ -37,15 +37,15 @@ DAY = 86400.0
 PRESETS = {
     # render_scale: space pass, mesh_ss: supersampling of ship/cockpit,
     # oct: extra procedural octaves, nebula_div: volumetric resolution divisor
-    "LOW":       dict(render_scale=0.50, mesh_ss=1.0, oct=-3, atmo_steps=6,  nebula_div=6, nebula_steps=28,
+    "LOW":       dict(render_scale=0.50, mesh_ss=1.0, oct=-3, atmo_steps=6,  nebula_div=4, nebula_steps=28,
                       bh_steps=90,  shadow=1024, sky=2048, stars=16000, rocks=250),
-    "MEDIUM":    dict(render_scale=0.75, mesh_ss=1.0, oct=-1, atmo_steps=8,  nebula_div=5, nebula_steps=40,
+    "MEDIUM":    dict(render_scale=0.75, mesh_ss=1.0, oct=-1, atmo_steps=8,  nebula_div=4, nebula_steps=42,
                       bh_steps=130, shadow=2048, sky=3072, stars=30000, rocks=450),
-    "HIGH":      dict(render_scale=1.00, mesh_ss=1.5, oct=0,  atmo_steps=12, nebula_div=4, nebula_steps=56,
+    "HIGH":      dict(render_scale=1.00, mesh_ss=1.5, oct=0,  atmo_steps=12, nebula_div=3, nebula_steps=60,
                       bh_steps=180, shadow=2048, sky=4096, stars=45000, rocks=800),
-    "ULTRA":     dict(render_scale=1.25, mesh_ss=2.0, oct=1,  atmo_steps=16, nebula_div=3, nebula_steps=72,
+    "ULTRA":     dict(render_scale=1.25, mesh_ss=2.0, oct=1,  atmo_steps=16, nebula_div=2, nebula_steps=88,
                       bh_steps=240, shadow=4096, sky=4096, stars=60000, rocks=1400),
-    "CINEMATIC": dict(render_scale=2.00, mesh_ss=2.0, oct=2,  atmo_steps=28, nebula_div=2, nebula_steps=110,
+    "CINEMATIC": dict(render_scale=2.00, mesh_ss=2.0, oct=2,  atmo_steps=28, nebula_div=1, nebula_steps=130,
                       bh_steps=360, shadow=4096, sky=8192, stars=80000, rocks=2000),
 }
 

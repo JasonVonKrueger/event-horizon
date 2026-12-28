@@ -94,6 +94,11 @@ class Body:
         return self.kind in ("star", "planet", "moon", "black_hole")
 
     @property
+    def is_compact(self):
+        """White dwarf: a star's mass in a planet's size."""
+        return self.kind == "star" and self.radius < .1 * R_SUN
+
+    @property
     def surface_gravity(self):
         return self.mu / self.radius ** 2 / G0 if self.is_massive else 0.0
 
@@ -106,7 +111,8 @@ class Body:
     def safe_distance(self):
         """Closest permitted warp arrival distance from the centre, km."""
         if self.kind == "star":
-            return self.radius * 4.5
+            # A white dwarf is planet-sized with a star's mass: stay out where the engines can still cope.
+            return math.sqrt(self.mu / .012) if self.is_compact else self.radius * 4.5
         if self.kind == "black_hole":
             return self.radius * 60.0
         if self.kind in ("planet", "moon"):
@@ -117,7 +123,7 @@ class Body:
     def exclusion_radius(self):
         """Radius inside which warp may not be engaged or routed."""
         if self.kind == "star":
-            return self.radius * 2.0
+            return math.sqrt(self.mu / .03) if self.is_compact else self.radius * 2.0
         if self.kind == "black_hole":
             return self.radius * 25.0
         if self.kind in ("planet", "moon"):

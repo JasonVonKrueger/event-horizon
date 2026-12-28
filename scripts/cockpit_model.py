@@ -1,4 +1,4 @@
-"""Flight deck of the ISV Meridian: struts, monitors, overhead console, hand controls, seat and glazing.
+"""Flight deck of the ISV Meridian: Y-shaped window frame, wrap-around console, displays, hand controls, seat and glazing.
 
 Coordinates below are metres relative to the pilot's eye: +X starboard, +Y forward, +Z up.
 """
@@ -6,7 +6,7 @@ import math
 import numpy as np
 from mathutils import Matrix, Vector
 from camera import EYE
-from renderer_constants import SCREENS, SCREEN_ATLAS
+from renderer_constants import PANELS, SCREEN_ATLAS
 
 E = Vector(EYE)
 Z = Vector((0, 0, 1))
@@ -109,105 +109,195 @@ class Deck:
         self.p.add(v, f, mat)
 
 
-# The touchscreen: one arc of radius ARC, tilted toward the eye.
-ARC, HALF, HIGH, CENTRE, TILT = 1.75, .650, .310, Vector((0, .965, -.350)), math.radians(20)
+# Path of the console rim: a U around the pilot, from the middle of the dash to the starboard wall. (x, y, z)
+RIM = [(0, 1.28, -.235), (.38, 1.24, -.238), (.72, 1.10, -.248), (.96, .80, -.262), (1.07, .40, -.27), (1.10, -.10, -.27), (1.10, -.70, -.27)]
 
 
-def arc_point(x):
-    """Surface point, up direction and direction toward the pilot at arc length *x* from the middle."""
-    t = x / ARC
-    out = Vector((-math.sin(t), -math.cos(t), 0))
-    q = CENTRE + Vector((ARC * math.sin(t), -ARC * (1 - math.cos(t)), 0))
-    return q, Z * math.cos(TILT) - out * math.sin(TILT), out * math.cos(TILT) + Z * math.sin(TILT)
+def _rim():
+    half = spline(RIM, 10)
+    pts = [Vector((-q.x, q.y, q.z)) for q in reversed(half[1:])] + half
+    out, arc = [], [0.0]
+    for i, q in enumerate(pts):
+        t = pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]
+        o = Vector((-t.y, t.x, 0)).normalized()                      # horizontal, toward the pilot
+        out.append(o if o.dot(Vector((0, .2, 0)) - Vector((q.x, q.y, 0))) > 0 else -o)
+        if i:
+            arc.append(arc[-1] + (q - pts[i - 1]).length)
+    mid = arc[len(pts) // 2]
+    return pts, out, [a - mid for a in arc]
 
 
-def strut(d, a, b, cables, w=.074, dp=.092, k=1.0):
-    """Extruded member whose inner channel carries conduits, clamps and small fittings."""
+PTS, OUT, ARC = _rim()
+SHELF = ((-.045, .02), (-.185, .36))                                  # (up, out) of the shelf's outer and inner edge
+
+
+def _depth(a):
+    """The shelf is shallow behind the screens and deep beside the pilot."""
+    t = max(0.0, min(1.0, (abs(a) - .45) / .55))
+    return .42 + .58 * t * t * (3 - 2 * t)
+
+
+def shelf(a, u=.5):
+    """Frame on the console shelf, *a* metres along the rim from the middle (starboard positive), u = 0 at the rim, 1 inboard."""
+    i = min(range(len(ARC)), key=lambda k: abs(ARC[k] - a))
+    q, o, k = PTS[i], OUT[i], _depth(ARC[i])
+    e0, e1 = (q + Z * h + o * d * k for h, d in SHELF)
+    up = (e0 - e1).normalized()
+    t = Vector((-o.y, o.x, 0))
+    if t.cross(up).z < 0:
+        t = -t
+    return Frame(e0.lerp(e1, u), t, up)
+
+
+# Displays: centre, facing amount, width, height, and their rectangle in the screen atlas.
+DISPLAYS = {
+    "centre": ((0, 1.02, -.362), .93, .560, .326),
+    "left": ((-.462, .965, -.362), .95, .232, .257),
+    "right": ((.462, .965, -.362), .95, .250, .244),
+    "tablet": ((-.715, .770, -.288), .88, .185, .200),
+}
+
+
+def strut(d, a, b, w=.085, dp=.100, ribs=True):
+    """Painted beam with a recessed inner face, raised edges and bolted straps."""
     a, b = Vector(a), Vector(b)
     y = (b - a).normalized()
     c = (a + b) / 2
     inn = -(c - y * c.dot(y)).normalized()                      # toward the eye
     f = Frame(c, y.cross(inn), y)
     L = (b - a).length
-    d.box(f, 0, 0, -.022, w * .92, L, dp * .56, "ck_paint", .008, "ck_edge")
+    d.box(f, 0, 0, -.020, w * .96, L, dp * .62, "ck_paint", .012, "ck_edge")
     for s in (-1, 1):
-        d.box(f, s * w * .46, 0, .004, .012, L, dp * .74, "ck_paint", .0035, "ck_edge")
-    if not cables:
-        return f
-    for i, (x, r, mat) in enumerate(((-.018, .0078, "ck_copper"), (.000, .0078, "ck_copper"), (.0165, .0062, "ck_soft" if a.x > 0 else "ck_cable"))):
-        d.cyl(f, (x, -L / 2, .012), (x, L / 2, .012), r, mat, 8)
-    n = max(2, int(L / (.145 * k)))
-    for i in range(n):
-        t = -L / 2 + L * (i + .5) / n
-        d.box(f, 0, t, .015, w * .86, .016, .022, "ck_dark" if i % 3 else "ck_edge", .003, "ck_edge")
-        for s in (-1, 1):
-            d.screw(f, s * w * .34, t, .026)
+        d.box(f, s * w * .43, 0, .006, w * .17, L, dp * .74, "ck_paint", .005, "ck_edge")
+    if ribs:
+        n = max(1, int(L / .24))
+        for i in range(n):
+            t = -L / 2 + L * (i + .5) / n
+            d.box(f, 0, t, .015, w * .62, .030, .014, "ck_paint", .004, "ck_edge")
+            d.box(f, 0, t + L / n * .5, .0135, w * .40, L / n * .46, .006, "ck_dark" if i % 2 else "ck_paint", .003, "ck_edge")
+            for s in (-1, 1):
+                d.screw(f, s * w * .20, t, .022)
+                d.screw(f, s * w * .43, t + .05, .0435, .0045)
     return f
 
 
-def joint(d, c, up, w=.115, h=.150):
-    f = Frame.facing(c, 1.0)
-    u = Vector(up).normalized()
-    f = Frame(c, u.cross(-Vector(c)).normalized() if u.cross(-Vector(c)).x > 0 else -u.cross(-Vector(c)).normalized(), u)
-    d.box(f, 0, 0, .004, w, h, .070, "ck_paint", .012, "ck_edge")
-    d.box(f, 0, 0, .041, w * .62, h * .62, .008, "ck_dark", .004, "ck_edge")
-    for s in (-1, 1):
-        for t in (-1, 1):
-            d.screw(f, s * w * .40, t * h * .41, .039, .0052)
-    return f
+def loom(d, a, b, sag, mats, r=.0065, side=0.0, wob=.012):
+    """Loose cables between two points, hanging by *sag* metres."""
+    a, b = Vector(a), Vector(b)
+    for i, m in enumerate(mats):
+        k = i - (len(mats) - 1) / 2
+        off = Vector((side + k * .013, 0, 0))
+        pts = [a + off] + [a.lerp(b, t) + off * (1 + .5 * math.sin(7 * t + i)) - Z * (sag * (1 + .22 * k) * 4 * t * (1 - t)) + Vector((wob * math.sin(5 * t + 2.1 * i), 0, 0)) for t in (.2, .45, .7, .88)] + [b + off * .6]
+        d.tube(pts, r * (1 - .13 * i), m, 8, 6)
+
+
+def knob(d, f, x, y, r, mark="led_white"):
+    d.cyl(f, (x, y, 0), (x, y, .006), r * 1.35, "ck_edge", 18)
+    d.cyl(f, (x, y, .004), (x, y, .024), r, "ck_dark", 18, r * .86)
+    d.box(f, x, y + r * .45, .0245, r * .16, r * .8, .002, mark)
+
+
+def dial(d, f, x, y, r, angle):
+    """Analogue instrument: pale face, ticks and a needle."""
+    d.cyl(f, (x, y, -.004), (x, y, .008), r * 1.16, "ck_edge", 24)
+    d.cyl(f, (x, y, 0), (x, y, .009), r, "ck_label", 24)
+    for k in range(9):
+        t = math.radians(220 - 32.5 * k)
+        d.box(Frame(f.pt(x, y), f.rot.col[0] * math.sin(t) - f.rot.col[1] * math.cos(t), f.rot.col[0] * math.cos(t) + f.rot.col[1] * math.sin(t)), 0, r * .80, .0092, r * .07, r * .20, .001, "ck_dark")
+    g = Frame(f.pt(x, y), f.rot.col[0] * math.sin(angle) - f.rot.col[1] * math.cos(angle), f.rot.col[0] * math.cos(angle) + f.rot.col[1] * math.sin(angle))
+    d.box(g, 0, r * .33, .0110, r * .08, r * .80, .0016, "ck_red")
+    d.cyl(f, (x, y, .008), (x, y, .014), r * .13, "ck_dark", 10)
+
+
+def keypad(d, f, x, y, w, h, nx, ny, lit=()):
+    d.box(f, x, y, 0, w, h, .012, "ck_dark", .005, "ck_edge")
+    for i in range(nx):
+        for j in range(ny):
+            k = j * nx + i
+            d.key(f, x - w / 2 + w * (i + .5) / nx, y - h / 2 + h * (j + .5) / ny, .006, w / nx * .72, h / ny * .66, "ck_keylight" if (i * 7 + j * 3) % 5 else "ck_key", lit[k % len(lit)] if lit and (i * 5 + j * 11) % 7 == 0 else None)
+
+
+def vents(d, f, x, y, w, h, n):
+    d.box(f, x, y, -.006, w, h, .010, "ck_dark", .004)
+    for j in range(n):
+        d.box(f, x, y - h / 2 + h * (j + .5) / n, .006, w * .94, h / n * .46, .016, "ck_paint", .003, "ck_edge", Matrix.Rotation(math.radians(24), 3, "X"))
 
 
 def build(Part, col, glass_col):
     X = Vector((1, 0, 0))
     mir = lambda v, s: Vector((v[0] * s, v[1], v[2]))
-    # Three pairs of kinked struts: windscreen, side, rear. Bottom, knee, top.
-    S1 = ((.70, 1.42, -1.14), (.93, 1.32, -.27), (.36, .82, .90))
-    S2 = ((1.22, .22, -1.14), (1.42, .12, -.27), (.70, .06, .94))
-    S3 = ((1.12, -.74, -1.14), (1.30, -.80, -.27), (.66, -.70, .94))
+    # Front frame: three beams meet at a node N on each side. I inner foot, O outer foot, T roof. Then two hoops behind the pilot.
+    N, I, O, T = (.76, 1.34, .43), (.47, 1.58, -.36), (1.10, 1.00, -.25), (.80, .86, .93)
+    K2, T2, K3, T3 = (1.42, .12, -.27), (.74, .06, .96), (1.30, -.80, -.27), (.66, -.70, .94)
+    low = lambda v, k=.97: Vector((v[0] * k, v[1] * k, -1.14))
 
     # ------------------------------------------------------------ structure
     d = Deck(Part("Cockpit_Frame", col, 40))
     p = d.p
     for s in (-1, 1):
-        for i, knots in enumerate((S1, S2, S3)):
-            a, k, b = (mir(q, s) for q in knots)
-            strut(d, a, k, i < 2)
-            f = strut(d, k, b, i < 2)
-            joint(d, k, (b - a))
-            if i == 0:
-                L = (b - k).length
-                d.box(f, 0, L * .16, .030, .044, .030, .003, "ck_yellow")
-                d.box(f, 0, L * .16, .0318, .034, .004, .001, "ck_dark")
-        for q0, q1, w in ((S1[1], S2[1], .040), (S2[1], S3[1], .060), (S1[0], S2[0], .09), (S2[0], S3[0], .09), (S1[2], S2[2], .08), (S2[2], S3[2], .08)):
-            strut(d, mir(q0, s), mir(q1, s), False, w, w * 1.1)
-        r = (mir(S2[1], s) - mir(S1[1], s)) * s
-        d.handle(Frame(mir((1.175, .72, -.27), s), r, Z), (-.22, 0, .01), (.22, 0, .01), .060, .011, "ck_edge")
-        d.tube([mir(q, s) for q in ((.90, 1.27, -.36), (.86, 1.18, -.52), (.76, 1.22, -.72), (.62, 1.38, -1.05))], .011, "ck_soft")
-        # Rear quarter walls with lockers
-        a, b, c, e = (mir(q, s) for q in (S2[0], S3[0], S3[1], S2[1]))
-        p.add([E + v * 1.02 for v in (a, b, c, e)], [(0, 1, 2, 3)], "ck_shell")
-        f = Frame(mir((1.16, -.30, -.70), s), Vector((0, -s, 0)), Z)
+        m = lambda v: mir(v, s)
+        strut(d, m(I), m(N), .105, .120)
+        strut(d, m(O), m(N), .110, .125)
+        strut(d, m(N), m(T), .125, .135)
+        strut(d, m(K2), m(T2), .100, .110)
+        strut(d, m(K3), m(T3), .090, .100, False)
+        for a, b, w in ((I, O, .07), (O, K2, .075), (K2, K3, .075), (T, T2, .09), (T2, T3, .08)):
+            strut(d, m(a), m(b), w, w * 1.1, False)
+        # Node: a heavy gusset with a cap plate, in the plane of the beams
+        c = m(N)
+        up = (m(T) - c).normalized()
+        n = -(c - up * c.dot(up)).normalized()
+        f = Frame(c, up.cross(n), up)
+        d.box(f, 0, -.015, .010, .185, .215, .090, "ck_paint", .024, "ck_edge")
+        d.box(f, 0, -.010, .058, .115, .135, .014, "ck_dark", .008, "ck_edge")
+        d.box(f, 0, .012, .066, .070, .040, .006, "ck_label", .002)
+        d.box(f, 0, -.040, .066, .050, .014, .004, "ck_yellow", .001)
+        for a in (-1, 1):
+            for b in (-1, 1):
+                d.screw(f, a * .076, -.015 + b * .090, .055, .0075)
+        # Dark equipment boxes in the roof corners, with their wiring
+        g = Frame.facing(m((.535, 1.12, .600)), .75, -.10 * s)
+        d.box(g, 0, 0, -.06, .315, .165, .150, "ck_dark", .020, "ck_frame")
+        d.box(g, 0, 0, .018, .270, .120, .010, "ck_frame", .006)
+        for j in range(4):
+            d.box(g, -.045 * s, -.036 + .024 * j, .025, .130, .010, .006, "ck_soft", .002)
+        knob(d, g, .085 * s, .020, .018)
+        d.box(g, .085 * s, -.032, .025, .034, .010, .004, "led_amber" if s < 0 else "led_green")
+        for a in (-1, 1):
+            d.cyl(g, (a * .12, .06, -.08), (a * .13, .28, -.16), .013, "ck_edge", 10)
+        loom(d, m((.45, 1.12, .520)), m((.735, 1.27, .400)), .085, ("ck_yellow", "ck_cable", "ck_label"), .0062)
+        loom(d, m((.60, 1.10, .520)), m((.750, 1.25, .455)), .050, ("ck_soft", "ck_yellow"), .0085)
+        # One cable follows each lower beam down to the console, clipped at intervals
+        for a, off, mat in ((I, .024, "ck_yellow"), (O, -.024, "ck_cable")):
+            v = m(N) - m(a)
+            pts = [m(a).lerp(m(N), t) * .955 + Vector((s * off, 0, 0)) + Vector((.010 * math.sin(9 * t), 0, 0)) for t in (.10, .3, .5, .7, .90)]
+            d.tube(pts, .0065, mat, 8, 6)
+        # Hull below the sill
+        for a, b in ((I, O), (O, K2), (K2, K3)):
+            q = [low(m(a)), low(m(b)), m(b) * 1.01, m(a) * 1.01]
+            p.add([E + v for v in q], [(0, 1, 2, 3)], "ck_shell")
+        f = Frame(m((1.20, -.36, -.72)), Vector((0, -s, 0)), Z)
         for j in range(3):
-            d.box(f, -.29 + .29 * j, 0, .02, .27, .80, .06, "ck_paint", .014, "ck_edge")
-            d.box(f, -.29 + .29 * j, .24, .055, .10, .024, .014, "ck_dark", .005, "ck_edge")
-    strut(d, mir(S1[2], -1), S1[2], False, .09, .10)
-    strut(d, mir(S1[0], -1), S1[0], False, .10, .10)
-    roof = [mir(S3[2], -1), mir(S2[2], -1), mir(S1[2], -1), Vector(S1[2]), Vector(S2[2]), Vector(S3[2])]
+            d.box(f, -.25 + .25 * j, 0, .02, .235, .74, .06, "ck_paint", .014, "ck_edge")
+            d.box(f, -.25 + .25 * j, .22, .055, .10, .024, .014, "ck_dark", .005, "ck_edge")
+    strut(d, mir(I, -1), I, .10, .10, False)
+    strut(d, mir(T, -1), T, .115, .12, False)
+    p.add([E + v for v in (low(mir(I, -1)), low(Vector(I)), Vector(I), mir(I, -1))], [(0, 1, 2, 3)], "ck_shell")
+    roof = [mir(T3, -1), mir(T2, -1), mir(T, -1), Vector(T), Vector(T2), Vector(T3)]
     p.add([E + v + Z * .03 for v in roof], [tuple(range(6))], "ck_shell")
-    # Floor: grating over a dark well, pedals, kick plates
-    fl = [mir(S3[0], -1), mir(S2[0], -1), mir(S1[0], -1), Vector(S1[0]), Vector(S2[0]), Vector(S3[0])]
-    p.add([E + v - Z * .035 for v in fl], [tuple(range(6))], "ck_floor")
-    g = Frame((0, .45, -1.14), X, (0, 1, 0))
-    for j in range(23):
-        d.box(g, 0, -.80 + .073 * j, 0, 1.36, .016, .020, "ck_paint", .003, "ck_edge")
+    fl = [low(mir(K3, -1), 1.0), low(mir(K2, -1), 1.0), low(mir(O, -1), 1.0), low(mir(I, -1), 1.0), low(Vector(I), 1.0), low(Vector(O), 1.0), low(Vector(K2), 1.0), low(Vector(K3), 1.0)]
+    p.add([E + v - Z * .035 for v in fl], [tuple(range(8))], "ck_floor")
+    g = Frame((0, .35, -1.14), X, (0, 1, 0))
+    for j in range(21):
+        d.box(g, 0, -.76 + .073 * j, 0, 1.36, .016, .020, "ck_paint", .003, "ck_edge")
     for j in range(5):
-        d.box(g, -.64 + .32 * j, 0, -.012, .018, 1.68, .018, "ck_frame")
+        d.box(g, -.64 + .32 * j, 0, -.012, .018, 1.56, .018, "ck_frame")
     for s in (-1, 1):
-        f = Frame((s * .27, 1.10, -.93), X, (0, .45, .9))
+        f = Frame((s * .25, .90, -.95), X, (0, .45, .9))
         d.box(f, 0, 0, 0, .13, .20, .018, "ck_edge", .006)
         for j in range(5):
             d.box(f, 0, -.072 + .036 * j, .012, .112, .010, .008, "ck_soft", .002)
-        d.cyl(f, (0, .02, -.01), (0, .16, -.22), .012, "metal", 8)
+        d.cyl(f, (0, .02, -.01), (0, .12, -.20), .012, "metal", 8)
     # Rear bulkhead with hatch
     b = Frame((0, -.86, -.12), -X, Z)
     d.box(b, 0, 0, -.05, 2.6, 2.2, .06, "ck_shell")
@@ -220,84 +310,171 @@ def build(Part, col, glass_col):
             d.box(b, s * .74, -.75 + .44 * j + .12, .064, .14, .022, .012, "ck_dark", .004)
     p.finish(subdivide=.30)
 
-    # ------------------------------------------------------------ touchscreen
+    # ------------------------------------------------------------ console: one wrap-around body
     d = Deck(Part("Cockpit_Console", col, 40))
     p = d.p
-    N, h = 48, HIGH / 2
-    path = [arc_point(-HALF + 2 * HALF * i / N) for i in range(N + 1)]
-    wide = [arc_point((-1 + 2 * i / N) * (HALF + .011)) for i in range(N + 1)]
-    b = h + .011
-    # Slim body with a rounded back, a thin metal rim, then one uninterrupted sheet of glass
-    d.sweep(wide, [(-b, .000), (b, .000), (b, -.012), (b * .82, -.030), (b * .45, -.042), (-b * .45, -.042), (-b * .82, -.030), (-b, -.012)], "ck_paint")
-    for a in (-1, 1):
-        d.sweep(wide, [(a * (b - .0035), -.001), (a * (b + .0015), -.001), (a * (b + .0015), .0045), (a * (b - .0035), .0045)], "ck_edge")
-        e = arc_point(a * (HALF + .011))
-        f = Frame(e[0], e[1].cross(e[2]), e[1])
-        d.box(f, 0, 0, -.004, .005, 2 * b, .017, "ck_edge", .002)
-    d.sweep(wide, [(-b, .0005), (b, .0005), (b, .0012), (-b, .0012)], "ck_bezel")
-    u, w_, sw, sh = SCREENS["wide"]
+    path = [(q, Z, o) for q, o in zip(PTS, OUT)]
+    reach = [(q, Z, o * _depth(a)) for q, o, a in zip(PTS, OUT, ARC)]
+    d.sweep(path, [(-.09, -.02), (-.055, -.30), (-.025, -.30), (.004, -.055), (.020, -.030), (.024, .0), (.016, .030), (-.006, .046), (-.034, .048), (-.050, .038), (-.09, .030)], "ck_rail")
+    (h0, d0), (h1, d1) = SHELF
+    d.sweep(reach, [(h0, d0), (h1, d1), (h1 - .012, d1 + .010), (h1 - .040, d1 + .010), (h1 - .055, d1 - .004), (-.90, d1 - .07), (-.90, .0)], "ck_paint")
+    d.sweep(reach, [(h1 - .110, d1 + .004), (h1 - .110, d1 - .03), (h1 - .125, d1 - .03), (h1 - .125, d1 + .004)], "ck_edge")
+    for a in np.arange(-2.7, 2.71, .30):                          # panel joints across the shelf
+        if abs(a) > .6:
+            f = shelf(a)
+            d.box(f, 0, 0, .0005, .005, .33, .003, "ck_dark")
+    for s in (-1, 1):
+        # Front corner: keys, vents and dials; beside the pilot: breakers and more vents
+        f = shelf(s * 1.10, .50)
+        if s > 0:
+            d.box(f, 0, .0, .002, .270, .300, .010, "ck_paint", .006, "ck_edge")
+            keypad(d, f, -.055, .070, .135, .120, 5, 4, ("led_cyan", "led_amber", "led_green"))
+            vents(d, f, -.055, -.075, .135, .125, 5)
+            d.box(f, .078, .055, .008, .080, .165, .016, "ck_red", .006)                    # guarded lever over warning stripes
+            for j in range(5):
+                d.box(f, .078, -.015 + .034 * j, .0168, .060, .013, .002, "ck_yellow" if j % 2 else "ck_dark", 0, None, Matrix.Rotation(math.radians(28), 3, "Z"))
+            d.cyl(f, (.052, .055, .012), (.052, .055, .046), .006, "metal", 10)
+            d.cyl(f, (.104, .055, .012), (.104, .055, .046), .006, "metal", 10)
+            d.cyl(f, (.046, .055, .046), (.110, .055, .046), .0085, "ck_yellow", 12)
+            for j in range(3):
+                knob(d, f, .055 + .024 * j, -.095, .008)
+        f = shelf(s * 1.46, .50)
+        d.box(f, 0, 0, .002, .270, .300, .010, "ck_paint", .006, "ck_edge")
+        keypad(d, f, 0, .085, .220, .095, 8, 3, ("led_green", "led_white"))
+        for j in range(4):
+            knob(d, f, -.078 + .052 * j, .008, .014)
+        vents(d, f, 0, -.085, .220, .105, 4)
+        for a, u in ((1.88, .5), (2.24, .5)):
+            f = shelf(s * a, u)
+            d.box(f, 0, 0, .002, .280, .290, .010, "ck_paint", .006, "ck_edge")
+            keypad(d, f, 0, .050, .230, .150, 7, 4, ("led_cyan", "led_white"))
+            vents(d, f, 0, -.090, .230, .080, 3)
+        # Rolled red bolster along the inner edge, strapped down
+        q = [shelf(s * a, 1.0).pt(0, -.028, -.030) for a in (.98, 1.08, 1.18, 1.28, 1.38)]
+        d.tube(q, .040, "ck_pad", 16, 5)
+        for a in (1.03, 1.18, 1.33):
+            c0 = shelf(s * a, 1.0).pt(0, -.028, -.030)
+            t = (shelf(s * (a + .05), 1.0).pt(0, -.028, -.030) - shelf(s * (a - .05), 1.0).pt(0, -.028, -.030)).normalized()
+            d.tube([c0 - t * .010, c0 + t * .010], .0425, "ck_soft", 16, 1, False)
+        # Cables lying along the rim
+        for r, off, mat in ((.0068, .060, "ck_yellow"), (.0055, .074, "ck_cable")):
+            q = [PTS[i] + OUT[i] * (off + .010 * math.sin(i * 1.3)) + Z * (-.040 - .4 * (off - .04)) for i in range(len(PTS)) if .50 < s * ARC[i] < 2.2]
+            d.tube(q, r, mat, 8, 3)
+        for a in (.75, 1.28, 1.66, 2.05):
+            d.box(shelf(s * a, .10), 0, .0, .006, .022, .060, .022, "ck_dark", .005, "ck_edge")
+
+    # ------------------------------------------------------------ displays in their housings
     W, H = SCREEN_ATLAS
-    v = [E + q + up * (a * h) + o * .0032 for q, up, o in path for a in (-1, 1)]
-    _, fs = p.add(v, [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(N)], "screen")      # welded, so reflections stay smooth
-    for i, fc in enumerate(fs):
-        for loop, (a, b_) in zip(fc.loops, ((i, 0), (i + 1, 0), (i + 1, 1), (i, 1))):
-            loop[p.uv].uv = (u + sw * a / N) / W, (w_ + sh * b_) / H
-    # Soft light along the lower lip
-    d.sweep(path[4:-4], [(-b - .004, -.004), (-b - .0015, -.004), (-b - .0015, -.001), (-b - .004, -.001)], "led_cyan")
-    # One crossbar and one pillar carry it
-    bar = [(-.90, 1.30, -.34), (-.70, 1.17, -.37), (-.35, 1.10, -.38), (0, 1.09, -.38), (.35, 1.10, -.38), (.70, 1.17, -.37), (.90, 1.30, -.34)]
-    d.tube(bar, .021, "ck_paint", 14, 7)
-    for x in (-.36, 0, .36):
-        q = arc_point(x)
-        d.tube([q[0] - q[2] * .035, q[0] - q[2] * .075, (x, 1.095, -.38)], .020, "ck_edge", 12, 5)
-    d.sweep([(Vector((0, 1.10 + .10 * t + .16 * t * t, -.40 - .74 * t)), X, Vector((0, -1, 0))) for t in np.linspace(0, 1, 9)],
-            [(-.050, .010), (-.036, .030), (.036, .030), (.050, .010), (.050, -.026), (.036, -.040), (-.036, -.040), (-.050, -.026)], "ck_paint")
+    F = {}
+    for name, (c, k, w, h) in DISPLAYS.items():
+        f = F[name] = Frame.facing(c, k)
+        big = name == "centre"
+        m = .034 if big else .024
+        d.box(f, 0, 0, -.046, w + 2 * m, h + 2 * m, .084, "ck_dark", .012, "ck_frame")
+        for sx in (-1, 1):
+            d.box(f, sx * (w / 2 + m * .52), 0, -.001, m * .62, h + m, .014, "ck_frame", .004, "ck_edge")
+        for sy in (-1, 1):
+            d.box(f, 0, sy * (h / 2 + m * .52), -.001, w + 1.5 * m, m * .62, .014, "ck_frame", .004, "ck_edge")
+            for sx in (-1, 1):
+                d.screw(f, sx * (w / 2 + m * .52), sy * (h / 2 + m * .52), .006, .0052)
+        d.box(f, 0, 0, -.004, w + .010, h + .010, .006, "ck_bezel")
+        u0, v0, sw, sh = PANELS[name]
+        q = [E + f.pt(sx * w / 2, sy * h / 2, .0002) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        p.quad_uv(q, [((u0 + a * sw) / W, (v0 + b_ * sh) / H) for a, b_ in ((0, 0), (1, 0), (1, 1), (0, 1))], "screen")
+        n = 14 if big else 6                                        # soft keys under the glass
+        for j in range(n):
+            d.key(f, (-.5 + (j + .5) / n) * w * .92, -h / 2 - m - .009, -.010, w / n * .62, .011, "ck_keylight")
+        d.cyl(f, (0, 0, -.08), (0, -.06, -.20), .035, "ck_edge", 14)
+    # Hood and sensor bar over the centre screen, knob columns on both sides of it
+    f = F["centre"]
+    d.box(f, 0, .220, -.058, .700, .034, .150, "ck_dark", .012, "ck_frame")
+    d.box(f, 0, .252, -.070, .230, .040, .070, "ck_dark", .010, "ck_frame")
+    for j in range(5):
+        d.box(f, -.075 + .0375 * j, .252, -.034, .020, .012, .003, ("led_green", "led_white", "led_cyan", "led_white", "led_amber")[j])
+    for s in (-1, 1):
+        g = Frame((s * .3275, 1.005, -.362), X, f.rot.col[1])
+        d.box(g, 0, 0, -.040, .052, .345, .070, "ck_dark", .010, "ck_frame")
+        for j in range(5):
+            if j % 2 == 0:
+                knob(d, g, 0, -.120 + .060 * j, .0150)
+            else:
+                d.box(g, 0, -.120 + .060 * j, -.003, .026, .012, .008, "led_cyan" if j == 1 else "led_amber", .002)
+    # Keyboard to starboard, radio set to port
+    k = Frame((.450, .815, -.520), X, (0, .80, .52))
+    d.box(k, 0, 0, -.014, .265, .118, .026, "ck_rail", .007, "ck_edge")
+    for j in range(5):
+        for i in range(13):
+            if j == 0 and 3 < i < 9:
+                continue
+            d.box(k, -.117 + .0195 * i, -.042 + .021 * j, .003, .0155, .0165, .010, "ck_dark", .002)
+    d.box(k, 0, -.042, .003, .094, .0165, .010, "ck_dark", .002)
+    d.cyl(k, (0, .02, -.02), (0, .10, -.12), .018, "ck_edge", 10)
+    k = Frame((-.450, .815, -.520), X, (0, .80, .52))
+    d.box(k, 0, 0, -.020, .265, .110, .040, "ck_paint", .008, "ck_edge")
+    for x in (-.100, -.055):
+        knob(d, k, x, .012, .015)
+    d.box(k, .045, .020, .002, .130, .030, .004, "ck_bezel", .002)
+    d.box(k, .045, .020, .0045, .110, .010, .001, "led_amber")
+    for j in range(6):
+        d.key(k, -.010 + .022 * j, -.026, .000, .016, .014, "ck_keylight")
+    d.cyl(k, (0, .02, -.03), (0, .10, -.12), .018, "ck_edge", 10)
+    # Cables hanging under the dash
+    for s in (-1, 1):
+        loom(d, (s * .20, 1.00, -.575), (s * .52, .98, -.520), .060, ("ck_yellow", "ck_cable", "ck_soft"), .0068)
+
+    # Centre pedestal: two dials above the twin throttle
+    f = Frame((0, .770, -.655), X, (0, .82, .57))
+    d.box(f, 0, 0, -.050, .215, .400, .090, "ck_rail", .016, "ck_edge")
+    d.box(f, 0, 0, -.003, .185, .370, .008, "ck_paint", .005, "ck_edge")
+    for s in (-1, 1):
+        dial(d, f, s * .044, .135, .034, math.radians(150 if s < 0 else 60))
+        d.box(f, s * .044, .000, .003, .012, .150, .004, "ck_soft")
+        d.cyl(f, (s * .044, .020, 0), (s * .044, .034, .078), .0075, "metal", 10)
+        d.box(f, s * .044, .036, .086, .056, .044, .032, "ck_dark", .012, "ck_edge")
+        d.box(f, s * .044, .022, .104, .034, .010, .004, "led_amber" if s < 0 else "led_cyan", .001)
+        for j in range(3):
+            d.box(f, s * .044 - .022 + .022 * j, -.115, .003, .012, .016, .010, "ck_red" if j == 1 else "ck_keylight", .003)
+    for j in range(8):
+        d.box(f, 0, -.065 + .0185 * j, .0015, .016 if j % 4 else .028, .0022, .001, "ck_label")
+    d.box(Frame((0, .80, -.93), X, Z), 0, 0, 0, .17, .46, .24, "ck_paint", .02, "ck_edge")
     p.finish()
 
     # ------------------------------------------------------------ hand controls, overhead, seat
     d = Deck(Part("Cockpit_Controls", col, 40))
     p = d.p
-    for s in (-1, 1):                                             # wing pods beside the pilot's hands
-        f = Frame((s * .715, .86, -.560), Vector((1, -.10 * s, .05 * s)), (0, 1, .10))
-        d.box(f, 0, 0, -.045, .235, .46, .075, "ck_paint", .016, "ck_edge")
-        d.box(f, 0, 0, -.004, .205, .425, .012, "ck_dark", .005, "ck_edge")
-        d.tube([f.pt(s * .06, .16, -.08), (s * .82, 1.12, -.68), (s * .90, 1.30, -.60)], .022, "ck_edge", 10, 6)
-        d.handle(f, (s * .128, -.12, -.03), (s * .128, .16, -.03), .055, .0085)
+    for s in (-1, 1):                                             # rests on the console beside the pilot's hands
+        f = Frame((s * .800, .420, -.385), Vector((1, 0, .22 * s)), (0, 1, 0))
+        d.box(f, 0, 0, -.030, .190, .420, .060, "ck_paint", .016, "ck_edge")
+        d.box(f, 0, -.080, .010, .130, .230, .034, "ck_pad", .015)
         for j in range(3):
-            d.key(f, -.054 + .054 * j, -.150, .002, .046, .030, "ck_key", ("led_cyan", "led_white", "led_amber")[j])
-        if s < 0:                                                 # twin throttle in a graduated slot
-            d.box(f, .010, .045, .003, .120, .200, .006, "ck_frame", .004)
-            for x in (-.022, .042):
-                d.box(f, x, .045, .0065, .012, .180, .002, "ck_soft")
-                d.cyl(f, (x, .060, 0), (x, .078, .092), .0075, "metal", 10)
-                d.box(f, x, .080, .100, .054, .046, .034, "ck_dark", .012, "ck_paint")
-                d.box(f, x, .066, .119, .034, .010, .004, "led_amber" if x < 0 else "led_cyan", .001)
-            for j in range(9):
-                d.box(f, .077, -.035 + .020 * j, .007, .014 if j % 4 else .024, .0022, .001, "led_white")
-        else:                                                     # side-stick
-            m = f.m(0, .055, .002)
+            d.key(f, -.054 + .054 * j, .175, .000, .040, .026, "ck_key", ("led_cyan", "led_white", "led_amber")[j])
+        if s > 0:                                                 # side-stick
+            m = f.m(0, .100, .002)
             up = Matrix.Rotation(math.radians(90), 4, "X")
-            p.lathe([(0, .056), (.010, .056), (.014, .046), (.020, .050), (.026, .038), (.032, .042), (.040, .026), (.052, .017), (.070, .014)],
+            p.lathe([(0, .050), (.010, .050), (.014, .042), (.020, .046), (.026, .036), (.032, .040), (.040, .026), (.052, .017), (.070, .014)],
                     "ck_soft", Matrix.Translation(E) @ m @ up, 20)
             lean = Matrix.Rotation(math.radians(-9), 4, "X") @ Matrix.Rotation(math.radians(6), 4, "Y") @ Matrix.Diagonal((.86, 1.12, 1, 1))
             p.lathe([(.055, .013), (.062, .022), (.070, .024), (.092, .0215), (.115, .0225), (.140, .0205), (.158, .0235), (.176, .0255), (.190, .0215), (.197, .001)],
                     "ck_dark", Matrix.Translation(E) @ m @ lean @ up, 20)
-            t = Frame(f.pt(0, 0, 0), f.rot.col[0], f.rot.col[1])
+            t = Frame(f.pt(0, .045, 0), f.rot.col[0], f.rot.col[1])
             d.box(t, .018, .076, .186, .012, .012, .012, "ck_red", .003)
             d.box(t, .006, .066, .199, .016, .016, .008, "ck_edge", .003)
             d.box(t, .012, .112, .150, .012, .012, .030, "ck_edge", .003)
-            d.box(t, .012, .053, .100, .050, .070, .010, "ck_dark", .005, "ck_paint")
-    # Overhead: a plain canopy beam with two light panels and a quiet plate behind the heading tape
-    f = Frame((0, .700, .492), X, (0, -1, -.10))
-    d.box(f, 0, 0, -.050, .98, .52, .075, "ck_paint", .026, "ck_edge")
-    d.box(f, 0, 0, -.008, .92, .465, .014, "ck_frame", .008, "ck_edge")
-    d.box(f, 0, -.150, .001, .340, .120, .008, "ck_dark", .005, "ck_edge")
+        else:
+            keypad(d, f, 0, .095, .150, .090, 5, 3, ("led_green", "led_amber"))
+    # Overhead console: breakers between two light panels
+    f = Frame((0, .460, .800), X, (0, -1, -.16))
+    d.box(f, 0, 0, -.050, 1.05, .56, .080, "ck_paint", .026, "ck_edge")
+    d.box(f, 0, 0, -.006, .98, .50, .014, "ck_frame", .008, "ck_edge")
+    keypad(d, f, 0, .085, .380, .190, 10, 4, ("led_green", "led_white", "led_amber"))
+    for j in range(6):
+        knob(d, f, -.150 + .060 * j, -.080, .016)
+    vents(d, f, 0, -.180, .380, .070, 3)
     for s in (-1, 1):
-        d.box(f, s * .310, .030, .001, .230, .320, .008, "ck_dark", .010, "ck_edge")
-        d.box(f, s * .310, .030, .0055, .200, .290, .003, "ck_lamp", .002)
-        d.handle(f, (s * .445, -.16, -.02), (s * .445, .10, -.02), .055, .0095)
-        d.cyl(Frame((0, 0, 0), X, (0, 1, 0)), (s * .34, .88, .56), (s * .36, .88, .92), .014, "ck_edge", 10)
-        d.cyl(Frame((0, 0, 0), X, (0, 1, 0)), (s * .34, .54, .53), (s * .36, .54, .92), .014, "ck_edge", 10)
+        d.box(f, s * .345, .030, .001, .230, .330, .008, "ck_dark", .010, "ck_edge")
+        d.box(f, s * .345, .030, .0055, .200, .300, .003, "ck_lamp", .002)
+        d.handle(f, (s * .490, -.16, -.02), (s * .490, .10, -.02), .055, .0095)
+    loom(d, (-.40, .74, .80), (.40, .74, .80), .045, ("ck_yellow", "ck_soft", "ck_cable"), .008)
     # Seat
     b = Frame((0, -.16, -.76), X, (0, 1, .06))
     d.box(b, 0, 0, 0, .50, .54, .13, "ck_seat", .045)
@@ -324,10 +501,15 @@ def build(Part, col, glass_col):
         a, b, c, e = (E + Vector(q) * 1.015 for q in (a, b, c, e))
         v = [a.lerp(b, i / k).lerp(e.lerp(c, i / k), j / k) for j in range(k + 1) for i in range(k + 1)]
         p.add(v, [(i + (k + 1) * j, i + 1 + (k + 1) * j, i + 1 + (k + 1) * (j + 1), i + (k + 1) * (j + 1)) for j in range(k) for i in range(k)], "canopy")
-    for lo, hi in ((0, 1), (1, 2)):
-        pane(mir(S1[lo], -1), S1[lo], S1[hi], mir(S1[hi], -1))
-        for s in (-1, 1):
-            pane(mir(S1[lo], s), mir(S2[lo], s), mir(S2[hi], s), mir(S1[hi], s))
-            if lo:
-                pane(mir(S2[lo], s), mir(S3[lo], s), mir(S3[hi], s), mir(S2[hi], s))
+    def tri(a, b, c):
+        pane(a, b, c, Vector(a).lerp(Vector(c), .5))
+
+    pane(mir(I, -1), I, N, mir(N, -1))
+    pane(mir(N, -1), N, T, mir(T, -1))
+    for s in (-1, 1):
+        m = lambda v: mir(v, s)
+        tri(m(I), m(O), m(N))
+        tri(m(O), m(T), m(N))
+        pane(m(O), m(K2), m(T2), m(T))
+        pane(m(K2), m(K3), m(T3), m(T2))
     p.finish(recalc=False)

@@ -116,6 +116,7 @@ def make_star_shader():
     info.vertex_in(0, "VEC4", "pos")
     info.vertex_in(1, "VEC4", "col")
     info.vertex_in(2, "VEC2", "corner")
+    info.sampler(0, "FLOAT_2D", "skyTex")
     i = GPUStageInterfaceInfo("star_if")
     i.smooth("VEC4", "vCol")
     i.smooth("VEC3", "vUV")
@@ -367,7 +368,7 @@ class Renderer:
     def _near_nebula(self, ly):
         """A nebula close enough to need live volumetrics instead of the baked sky."""
         for n in self.sim.universe.nebulae:
-            if op.norm(n.pos_ly - ly) < n.radius_ly * 1.35:
+            if op.norm(n.pos_ly - ly) < n.radius_ly * 1.9:
                 return n
         return None
 
@@ -377,6 +378,8 @@ class Renderer:
         d = n.d
         r = pg.rng("nebula", d["seed"]).random(3)
         u.a[0, :3] = c
+        for i, (p, f, _) in enumerate(pg.nebula_stars(d)[:3]):          # the brightest ones light the gas
+            u.a[8 + i] = (*p, f)
         u.a[1, 3] = ["emission", "reflection", "dark", "planetary", "supernova"].index(d["type"])
         u.a[2] = (*r, d["density"])
         u.a[4] = (*d["c1"], d["dust"])
@@ -519,6 +522,23 @@ class Renderer:
         a[5, :3] = .25 + .75 * col
         return u, glare
 
+    def _lens(self, dirn):
+        """(direction of the main lensed image, how undistorted it is 0..1) of a star behind the black hole, or None."""
+        bh = self.sim.system.black_hole
+        if bh is None:
+            return None
+        v = self.sim.states[bh][0] - self.cam["pos"]
+        r = op.norm(v)
+        if r / bh.radius >= 4000:
+            return None
+        h = v / r
+        te2 = 2 * bh.radius / r
+        beta = math.acos(max(-1.0, min(1.0, float(dirn @ h))))
+        th = .5 * (beta + math.sqrt(beta * beta + 4 * te2))
+        e = op.unit(dirn - h * float(dirn @ h) + 1e-9)
+        x = max(0.0, min(1.0, (beta / math.sqrt(te2) - .25) / 1.5))
+        return h * math.cos(th) + e * math.sin(th), x * x * (3 - 2 * x)
+
     def _visibility(self, star, c):
         sim, cam, vis = self.sim, self.cam["pos"], 1.0
         d = op.norm(c)
@@ -541,7 +561,13 @@ class Renderer:
                 if d > .02 * LY:
                     points.append((c / d, 12.0, pg.blackbody_rgb(b.temperature)))
                     continue
+                lens = None if env else self._lens(c / d)
+                if lens:
+                    c = lens[0] * d
                 u, glare = self._star_block(b, c, frame)
+                if lens:                    # the disc itself is ray-traced with the black hole
+                    u.a[4, 3] *= lens[1]
+                    u.a[6, 0], u.a[6, 1] = 1.0, lens[1]
                 if env:
                     u.a[4, 3] = 0           # direct starlight is a separate analytic light
                     u.a[4, 2] = 0
@@ -594,6 +620,11 @@ class Renderer:
             u.a[1 + i, :3] = m[:, i]
         u.a[4] = (k["inner_rs"], k["outer_rs"], k["temp_k"], k["jets"])
         u.a[5, 0] = 1.0
+        for s in self.sim.system.stars[:1]:
+            v = self.sim.states[s][0] - self.cam["pos"]
+            d = op.norm(v)
+            u.a[6] = (*(v / d), math.asin(min(.9, s.radius / d)))
+            u.a[7] = (*(.25 + .75 * pg.blackbody_rgb(s.temperature)), s.temperature)
         self._pass("hole", frame, u, [("skyTex", self.sky.texture_color)])
 
     def comet_activity(self, b):
@@ -629,6 +660,7 @@ class Renderer:
         sh = self.shader("stars")
         sh.bind()
         sh.uniform_block("fr", frame.ubo)
+        sh.uniform_sampler("skyTex", self.sky.texture_color)
         batch.draw(sh)
 
     # -- exposure ---------------------------------------------------------------------------------
@@ -954,9 +986,13 @@ class Renderer:
             gpu.state.blend_set("ADDITIVE_PREMULT")
             self._draw_stars(self.frame, self.stars)
             self._draw_markers(self.frame, cam)
+            self._draw_nebula_stars(self.frame, cam, near, False)
             if neb:
                 gpu.state.blend_set("ALPHA_PREMULT")
                 self._pass("copy", self.frame, tex=[("srcTex", neb.texture_color)])
+                gpu.state.blend_set("ADDITIVE_PREMULT")
+                self._draw_nebula_stars(self.frame, cam, near, True)
+                gpu.state.blend_set("ALPHA_PREMULT")
             self.draw_bodies(self.frame, cam)
             gpu.state.blend_set("NONE")
             gpu.state.depth_test_set("LESS_EQUAL")
@@ -996,6 +1032,21 @@ class Renderer:
             c = np.array([(*pg.blackbody_rgb(m.temp), x) for m, x in zip(ms, f)])
             p[:, :3] /= np.sqrt(r2)[:, None]
             self._draw_stars(frame, _star_batch(p, c))
+
+    def _draw_nebula_stars(self, frame, cam, near, inside):
+        """Young clusters and remnant stars that light the nebulae. They have real positions, so they shift as you fly past."""
+        rows, cols = [], []
+        for n in self.sim.universe.nebulae:
+            if (n is near) != inside:
+                continue
+            c = (n.pos_ly - cam["ly"]) / n.radius_ly
+            for p, f, col in pg.nebula_stars(n.d):
+                v = c + p
+                d = max(op.norm(v), .02)
+                rows.append((*(v / d), 1.0))
+                cols.append((*col, min(f * 1.6 / d ** 1.5, 16.0)))
+        if rows:
+            self._draw_stars(frame, _star_batch(np.array(rows), np.array(cols)))
 
     def draw_marks(self, w, h, draw):
         """Run *draw* into its own layer, then lay that over the bound frame except where the cockpit covers it."""

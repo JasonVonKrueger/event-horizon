@@ -1,4 +1,4 @@
-"""Contents of the cockpit touchscreen. Every value and plot comes from the simulation."""
+"""Contents of the cockpit displays. Every value and plot comes from the simulation."""
 import math
 import numpy as np
 import gpu
@@ -28,7 +28,7 @@ class Screens:
         if not (new or self.full) and 0 <= now - self.time < 1 / 30:
             return
         self.time = now
-        todo = [n for n in SCREENS if n != "wide"] if new or self.full else [ORDER[self.i % len(ORDER)]]
+        todo = list(SCREENS) if new or self.full else [ORDER[self.i % len(ORDER)]]
         self.i += 1
         self.full = False
         with t.bind():
@@ -78,14 +78,24 @@ class Screens:
         self.t(x, y + 34, k, 19, DIM, .95, al)
         self.fit(x, y, v, size, width, c, al)
 
-    def edge(self):
-        """Hairline between zones."""
-        self.l(self.w - 1, 26, self.w - 1, self.h - 30, BLUE, .75, 2)
+    def edge(self, divider=False):
+        """Backdrop: faint grid and corner brackets, or a hairline where two zones share a display."""
+        w, h = self.w, self.h
+        for i in range(1, 8):
+            self.l(w * i / 8, 8, w * i / 8, h - 8, CYAN, .035, 1.4)
+            self.l(8, h * i / 8, w - 8, h * i / 8, CYAN, .035, 1.4)
+        if divider:
+            self.l(w - 1, 26, w - 1, h - 30, BLUE, .75, 2)
+            return
+        m, k = 12, 46
+        for x, sx in ((m, 1), (w - m, -1)):
+            for y, sy in ((m, 1), (h - m, -1)):
+                self.poly([(x + sx * k, y), (x + sx * 12, y), (x, y + sy * 12), (x, y + sy * k)], CYAN, .75, 3)
 
     # -- zones ---------------------------------------------------------------------
     def _flight(self):
         sim, ship, w = self.sim, self.sim.ship, self.sim.warp
-        self.edge()
+        self.edge(True)
         self.t(44, 356, "WARP VELOCITY" if w.cruising else "VELOCITY", 20, DIM)
         self.fit(44, 292, fmt_speed(w.speed if w.cruising else ship.speed), 62, 350, WHITE, "l")
         thr = abs(ship.throttle)
@@ -169,6 +179,7 @@ class Screens:
 
     def _orbit(self):
         sim, ship = self.sim, self.sim.ship
+        self.edge()
         ref = ship.ref
         cx, cy = 180, 256
         if not ref.is_massive or sim.warp.cruising:
@@ -202,10 +213,10 @@ class Screens:
         sim, w = self.sim, self.sim.warp
         keys = [("AUTOPILOT", "P", sim.autopilot.engaged, GREEN), ("WARP", "J", w.active, AMBER), ("SMART CRUISE", "K", w.smart, CYAN), ("ORBIT", "O", sim.ship.coasting, GREEN),
                 ("ASSIST", "G", sim.flight.assisted, CYAN), ("SCAN", "V", bool(sim.scan), AMBER), ("MAP", "M", False, CYAN), (f"TIME x{sim.time_scale:,}", ",  .", sim.time_scale > 1, AMBER)]
-        g = (self.w - 60) / len(keys)
-        for i, (n, k, on, c) in enumerate(keys):
-            x = 30 + g * i
-            self.r(x + 5, 18, g - 10, 50, c if on else BLUE, .26 if on else .30)
-            self.r(x + 5, 18, g - 10, 3, c if on else BLUE, .95)
-            self.t(x + 22, 36, n, 21, WHITE if on else DIM)
-            self.t(x + g - 22, 36, k, 21, c if on else DIM, .95, "r")
+        g = (self.w - 36) / 4
+        for i, (n, k, on, c) in enumerate(keys):                   # two rows of four
+            x, y = 18 + g * (i % 4), 52 - 45 * (i // 4)
+            self.r(x + 4, y, g - 8, 40, c if on else BLUE, .26 if on else .30)
+            self.r(x + 4, y, g - 8, 3, c if on else BLUE, .95)
+            self.t(x + 16, y + 13, n, 19, WHITE if on else DIM)
+            self.t(x + g - 16, y + 13, k, 19, c if on else DIM, .95, "r")

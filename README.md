@@ -33,7 +33,7 @@ All keys are in [CONTROLS.md](CONTROLS.md), and F1 shows them in flight.
 | HELIOS | Yellow star; scorched Cinder; Earth-like Aurelia with Selene; desert Rhodan; The Girdle asteroid belt with dwarf planet Calder; gas giant Goliath with volcanic Brask and two more moons; ringed Seraphine with geysers on Mirelle and haze-covered Thole; icy Boreal; comets |
 | NYX, 6 ly | Orange and red binary; volcanic Ignis; tidally locked and ocean worlds; dense asteroid clusters; Erebus Station; The Veil of Nyx nebula nearby |
 | ABYSS, 10 ly | 12 solar-mass black hole with accretion disk and lensing; companion star; debris and survivors |
-| Others | Seeded systems, the same on every visit; five kinds of nebula |
+| Others | Seeded systems, the same on every visit, some of them binaries or with a white dwarf; five kinds of nebula with their own stars |
 
 Press V to scan a target. Some places hold something to find.
 
@@ -61,14 +61,14 @@ Ray-traced stills with the ship rendered in Cycles:
 | Graphics, field of view, warp speeds and trip times | `data/settings.json` |
 | Keys | `data/controls.json` |
 | Planets, orbits, nebulae, discoveries | `data/star_systems.json`, `data/celestial_objects.json` |
-| Cockpit | `scripts/cockpit_model.py` (shape), `scripts/cockpit_screens.py` (touchscreen) |
+| Cockpit | `scripts/cockpit_model.py` (shape), `scripts/cockpit_screens.py` (displays) |
 | Ship and station models | `scripts/build_assets.py`. After changing any model, run it with `blender -b --python scripts/build_assets.py` |
 
 Running `build_assets.py` overwrites `EventHorizon.blend`.
 
 ## Physics: what is real
 
-**Calculated:** Kepler orbits, gravity of the body you are near, orbital and escape velocity, light bending around a non-rotating black hole (each pixel follows its light path), the disk's Doppler shift and beaming, gravitational time dilation, Rayleigh and Mie scattering, eclipse shadows, blackbody star colours.
+**Calculated:** Kepler orbits, gravity of the body you are near, orbital and escape velocity, light bending around a non-rotating black hole (each pixel follows its light path, including the light of the companion star), the disk's Doppler shift and beaming, gravitational time dilation, Rayleigh and Mie scattering, eclipse shadows, blackbody star colours.
 
 **Approximated:** one gravity source at a time (patched conics); pseudo-Newtonian gravity close to the black hole; single-scattering atmospheres; disk structure is procedural.
 
@@ -86,21 +86,25 @@ Measured on an RTX 4060 Laptop GPU and i7-13650HX, in the 1920x1111 viewport abo
 | ULTRA | 120, 64 |
 | CINEMATIC | 60, 45 |
 
+These figures are from version 1.2.0. Compared side by side on HIGH, version 1.3.0 takes 5 to 25 % longer per frame in normal flight and 23 to 34 % longer during warp.
+
 Speed depends on the laptop's power state. When it held the graphics card near 45 W, HIGH ran at 42 to 80. Adaptive resolution lowers the resolution when the rate falls below 45 frames per second. In a two-minute soak, memory stayed between 789 and 791 MB.
 
 ## Known limitations
 
 - An early test run showed Aurelia without its surface for some frames. Several possible causes were removed and it has not come back, but the fault could not be reproduced afterwards, so no single cause is proven. `tests/play.py` now checks every frame for it.
-- Not built: meteor showers, solar particle storms, landing, a rotating (Kerr) black hole, and a companion star that is itself lensed.
+- Not built: meteor showers, solar particle storms, landing, and a rotating (Kerr) black hole.
+- Planets and rocks near the black hole are not lensed; the companion star, background stars, sky and disk are.
 - You can fly close to a surface, but detail fades below roughly 100 km and touching the ground is a collision.
 - Collisions treat rocks as spheres. The station has no collision shape.
 - Time acceleration is off during warp and close to the black hole.
 - Tested only on Windows with an NVIDIA card and the Vulkan backend.
+- The cockpit's keys, knobs and levers are scenery. Only the displays are live.
 - The warp visuals are a stylised effect, not a relativistic calculation.
 
 ## Tests
 
-    python tests/run_tests.py                                                       36 simulation tests (needs numpy)
+    python tests/run_tests.py                                                       53 simulation tests (needs numpy)
     blender EventHorizon.blend --enable-event-simulate --python tests/play.py -- out          a whole flight with simulated keys
     blender EventHorizon.blend --enable-event-simulate --python tests/play.py -- out HIGH nyx  fly to a named place
     blender EventHorizon.blend --enable-event-simulate --python tests/resume.py -- write      save and quit; then run again with "read"

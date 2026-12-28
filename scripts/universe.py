@@ -71,7 +71,8 @@ class SystemMarker:
 
     def info(self):
         kinds = [b["kind"] for b in self.d["bodies"]]
-        return [("CLASS", self.cls.split(" - ")[-1]), ("PLANETS", str(kinds.count("planet"))),
+        stars = kinds.count("star")
+        return [("CLASS", self.cls.split(" - ")[-1])] + ([("STARS", f"{stars}, binary")] if stars > 1 else []) + [("PLANETS", str(kinds.count("planet"))),
                 ("MOONS", str(kinds.count("moon"))), ("LUMINOSITY", f"{self.luminosity:.3g} solar")]
 
 

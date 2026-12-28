@@ -47,7 +47,8 @@ class Physics(unittest.TestCase):
         self.assertAlmostEqual(op.schwarzschild_radius(cfg.M_SUN), 2.953, places=2)
 
     def test_quaternion_look(self):
-        for f in ([0, 1, 0], [1, 2, 3], [0, 0, 1], [0, -1, 0]):
+        # Half-turns (facing -Y) used to come back mirrored in elevation.
+        for f in ([0, 1, 0], [1, 2, 3], [0, 0, 1], [0, -1, 0], [0, -.97, -.24], [-0.0, -.97, -.24], [1e-9, -.97, .24], [-1e-9, -1, .5]):
             m = op.quat_matrix(op.quat_look(f, [0, 0, 1]))
             np.testing.assert_allclose(m[:, 1], op.unit(f), atol=1e-9)
             self.assertAlmostEqual(np.linalg.det(m), 1)
@@ -76,6 +77,63 @@ class Procedural(unittest.TestCase):
                 self.assertTrue(all(np.isfinite(p).all() for p, _ in s.positions(1e7).values()))
                 n += 1
         self.assertGreater(n, 5)
+
+
+    def binaries(self, radius=45):
+        u = Simulation().universe
+        for m in u.markers(np.zeros(3), radius):
+            if m.key.startswith("proc") and m.d["bodies"][0]["kind"] == "barycenter":
+                yield u.load(m.key)
+
+    def test_generated_binaries(self):
+        n = dwarfs = 0
+        for s in self.binaries():
+            n += 1
+            a, b = s.stars
+            dwarfs += b.is_compact
+            self.assertGreaterEqual(a.luminosity, b.luminosity, s.name)
+            self.assertLess(a.radius + b.radius, a.a * (1 - a.ecc) * .5, f"{s.name}: stars too close")
+            for t in (0, 1e6, 3e7):
+                p = s.positions(t)
+                balance = p[a][0] * a.mass + p[b][0] * b.mass
+                self.assertLess(op.norm(balance) / (a.mass * op.norm(p[a][0])), 1e-9, f"{s.name}: barycentre moves")
+            for q in s.bodies:
+                if q.kind == "planet":
+                    self.assertGreater(q.a * (1 - q.ecc), 2.5 * a.a * (1 + a.ecc), f"{q.name}: unstable orbit")
+            if b.is_compact:
+                self.assertLess(b.safe_distance, a.a, s.name)
+        self.assertGreater(n, 15)
+        self.assertGreater(dwarfs, 2)
+
+    def test_binary_step_keeps_the_rest(self):
+        """The binary step may change orbits' size and parents, but no name, place or planet."""
+        u = Simulation().universe
+        real = pg._make_binary
+        try:
+            for m in u.markers(np.zeros(3), 40):
+                if not m.key.startswith("proc"):
+                    continue
+                cell = tuple(int(x) for x in m.key[5:].split(","))
+                pg._make_binary = lambda c, s, name, bodies: bodies
+                plain = pg.generate_system(cell, 7401)
+                pg._make_binary = real
+                full = pg.generate_system(cell, 7401)
+                self.assertEqual((plain["name"], plain["pos_ly"], plain["seed"], plain["arrival"]), (full["name"], full["pos_ly"], full["seed"], full["arrival"]))
+                worlds = [[(b["name"], b.get("shader"), b.get("temp_k")) for b in r["bodies"] if b["kind"] in ("planet", "moon")] for r in (plain, full)]
+                self.assertEqual(*worlds)
+        finally:
+            pg._make_binary = real
+
+    def test_nebula_stars(self):
+        for n in Simulation().universe.nebulae:
+            a = pg.nebula_stars(n.d)
+            pg._NEB_STARS.clear()
+            b = pg.nebula_stars(n.d)
+            self.assertTrue(a)
+            for x, y in zip(a, b):
+                np.testing.assert_array_equal(x[0], y[0])
+                self.assertEqual(x[1], y[1])
+            self.assertTrue(all(np.isfinite(p).all() and f > 0 for p, f, _ in a), n.name)
 
 
 class Warp(unittest.TestCase):
@@ -166,9 +224,9 @@ class Voyage(unittest.TestCase):
         self.assertEqual(sim.ship.ref.name, "Selene")
 
     # Every world of Helios: autopilot flies there from Aurelia and settles into a safe circular orbit.
-    def orbits(self, *names):
+    def orbits(self, *names, system="helios"):
         for name in names:
-            sim = Simulation()
+            sim = Simulation() if system == "helios" else self.leg(system, None, [])
             b = sim.system.by_name[name]
             sim.nav.select(b)
             sim.command("autopilot")
@@ -191,14 +249,90 @@ class Voyage(unittest.TestCase):
     def test_helios_orbits_4(self):
         self.orbits("Thole", "Boreal")
 
-    def test_helios_matches_velocity(self):
-        for name in ("The Girdle", "Seraphine Ring Plane", "Comet Veyra", "Comet Ishtal", "Wayfarer Relay"):
-            sim = Simulation()
-            b = sim.system.by_name[name]
-            sim.nav.select(b)
-            sim.command("autopilot")
-            self.assertIsNotNone(run(sim, 230, lambda: sim.autopilot.mode is None and not sim.warp.active), f"{name}: autopilot did not finish")
-            self.assertLess(op.norm(sim.nav.relative_velocity(b)), .05, name)
+    def test_nyx_orbits_1(self):
+        self.orbits("Ignis", "Janus", "Thalassa", system="nyx")
+
+    def test_nyx_orbits_2(self):
+        self.orbits("Nereis", "Phorcys", "Galene", system="nyx")
+
+    def test_abyss_orbits(self):
+        self.orbits("Tartarus", system="abyss")       # at stars the autopilot holds position instead
+
+    def generated(self, dwarf):
+        """Fly from Helios to a generated binary, orbit its first world, then visit both stars."""
+        sim = Simulation()
+        pick = next(m for m in sorted(sim.universe.markers(np.zeros(3), 26), key=lambda m: op.norm(m.pos_ly)) if m.key.startswith("proc") and
+                    len(s := sim.universe.load(m.key).stars) == 2 and s[1].is_compact == dwarf)
+        sim.nav.markers = [m for m in sim.nav.markers if m.key != pick.key] + [pick]
+        sim.nav.select(pick)
+        self.assertTrue(sim.engage_warp(), sim.messages)
+        self.assertIsNotNone(run(sim, 40, lambda: sim.warp.cruising), "never cruised")
+        self.assertIsNotNone(run(sim, 185, lambda: not sim.warp.active), "never arrived")
+        self.assertEqual(sim.system.key, pick.key)
+        a, b = sim.system.stars
+        for star in (a, b):
+            self.travel(sim, star.name, 3, 95)
+            self.assertGreater(op.norm(sim.ship.pos), star.radius * 2)
+            d = op.norm(sim.states[star][0] - sim.ship_pos)
+            run(sim, 20)
+            self.assertIsNone(sim.destroyed)
+            self.assertLess(abs(op.norm(sim.states[star][0] - sim.ship_pos) - d) / d, .1, f"{star.name}: hover does not hold")
+        w = sim.system.by_name[sim.system.d["arrival"]["body"]]
+        sim.nav.select(w)
+        sim.command("autopilot")
+        self.assertIsNotNone(run(sim, 230, lambda: sim.ship.coasting), f"{w.name}: no orbit")
+
+    def test_generated_binary(self):
+        self.generated(False)
+
+    def test_generated_white_dwarf(self):
+        self.generated(True)
+
+    def nebula(self, name):
+        sim = Simulation()
+        n = next(n for n in sim.universe.nebulae if name in n.name)
+        self.travel(sim, n.name, 30, 185)
+        ly = sim.system.pos_ly + sim.ship_pos / LY
+        self.assertLess(op.norm(ly - n.pos_ly), n.radius_ly * 2.2, "arrives too far away to see it")
+
+    def test_nebula_veil(self):
+        self.nebula("Veil")
+
+    def test_nebula_cobalt(self):
+        self.nebula("Cobalt")
+
+    def test_nebula_hollow(self):
+        self.nebula("Hollow")
+
+    def test_nebula_iris(self):
+        self.nebula("Iris")
+
+    def test_nebula_cassandra(self):
+        self.nebula("Cassandra")
+
+    # One test per destination, so they run side by side.
+    def matches(self, name):
+        sim = Simulation()
+        b = sim.system.by_name[name]
+        sim.nav.select(b)
+        sim.command("autopilot")
+        self.assertIsNotNone(run(sim, 230, lambda: sim.autopilot.mode is None and not sim.warp.active), f"{name}: autopilot did not finish")
+        self.assertLess(op.norm(sim.nav.relative_velocity(b)), .05, name)
+
+    def test_matches_girdle(self):
+        self.matches("The Girdle")
+
+    def test_matches_ring_plane(self):
+        self.matches("Seraphine Ring Plane")
+
+    def test_matches_veyra(self):
+        self.matches("Comet Veyra")
+
+    def test_matches_ishtal(self):
+        self.matches("Comet Ishtal")
+
+    def test_matches_relay(self):
+        self.matches("Wayfarer Relay")
 
     def test_helios_orbital_motion(self):
         sim = Simulation()
@@ -217,7 +351,10 @@ class Voyage(unittest.TestCase):
         sim = Simulation()
         if system != "helios":
             sim._load_system(system)
-        if start == "deep":
+        if start is None:
+            sim.ship.ref = sim.system.root
+            sim.ship.pos = np.array([1.9, -1.1, .4]) * AU
+        elif start == "deep":
             veil = next(n for n in sim.universe.nebulae if "Veil" in n.name)
             sim.ship.ref = sim.system.root
             sim.ship.pos = (veil.pos_ly - sim.system.pos_ly) * LY * .8

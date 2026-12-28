@@ -19,7 +19,7 @@ import cockpit_model
 from procedural_generation import ROCK_VARIANTS
 
 # name: (rgb, metallic, roughness, emission, panel size m, shader kind, lamp id)
-# kinds: 0 generic, 2 ceramic tile, 3 display, 4 lamp, 5 radiator, 6 canopy glass
+# kinds: 0 generic, 2 ceramic tile, 3 display, 4 lamp, 5 radiator, 6 canopy glass, 7 chipped and stained paint
 MATERIALS = {
     "hull_white": ((.50, .50, .485), 0.0, .46, 0, 2.3, 0, 0),
     "hull_grey": ((.21, .215, .22), .25, .50, 0, 1.5, 0, 0),
@@ -46,14 +46,16 @@ MATERIALS = {
     # cockpit
     "ck_frame": ((.050, .052, .056), .25, .50, 0, 0, 0, 0),
     "ck_panel": ((.034, .036, .039), .10, .60, 0, 0, 0, 0),
-    "ck_shell": ((.17, .17, .165), 0.0, .62, 0, 0, 0, 0),
+    "ck_shell": ((.130, .148, .138), 0.0, .62, 0, 0, 7, 0),
     "ck_trim": ((.30, .30, .295), .7, .38, 0, 0, 0, 0),
     "ck_soft": ((.020, .020, .021), 0.0, .92, 0, 0, 0, 0),
     "ck_seat": ((.085, .070, .055), 0.0, .80, 0, 0, 0, 0),
     "ck_bezel": ((.012, .012, .013), 0.0, .35, 0, 0, 0, 0),
     "ck_switch": ((.40, .40, .38), .4, .40, 0, 0, 0, 0),
     "ck_yellow": ((.55, .33, .03), 0.0, .55, 0, 0, 0, 0),
-    "ck_paint": ((.190, .195, .205), .10, .47, 0, 0, 0, 0),
+    "ck_paint": ((.200, .232, .212), .05, .52, 0, 0, 7, 0),
+    "ck_rail": ((.345, .375, .345), .05, .50, 0, 0, 7, 0),
+    "ck_pad": ((.200, .022, .016), 0.0, .66, 0, 0, 0, 0),
     "ck_edge": ((.40, .42, .45), .80, .34, 0, 0, 0, 0),
     "ck_dark": ((.022, .024, .028), .05, .42, 0, 0, 0, 0),
     "ck_key": ((.10, .105, .115), 0.0, .50, 0, 0, 0, 0),

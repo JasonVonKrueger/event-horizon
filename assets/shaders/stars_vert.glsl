@@ -9,6 +9,8 @@ void main() {
   vec3 rel = pos.xyz - CAM_LY * (pos.w < 0.5 ? 1.0 : 0.0); float d2 = dot(rel, rel); vec3 dir = rel / sqrt(d2);
   float flux = col.w * (pos.w < 0.5 ? min(dot(pos.xyz, pos.xyz) / max(d2, 1e-6), 60.0) : 1.0);
   vCol = vec4(col.rgb, 1.0); float mag = 1.0;
+  // Clouds in the baked sky hide and redden the stars beyond them.
+  if (pos.w < 0.5) { float a = textureLod(skyTex, equirectFromDir(dir), 0.0).a; float t = clamp(1.0 - a, 0.0, 1.0); vCol.rgb *= vec3(t, t * mix(0.72, 1.0, t), t * mix(0.45, 1.0, t)); }
   if (HOLE_THETA2 > 0.0) {
     float c = dot(dir, HOLE_DIR); vec3 e = dir - HOLE_DIR * c; float beta = acos(clamp(c, -1.0, 1.0)), q = sqrt(beta * beta + 4.0 * HOLE_THETA2);
     float th = 0.5 * (beta + q); e = normalize(e + 1e-6);

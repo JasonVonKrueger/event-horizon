@@ -17,6 +17,31 @@ vec3 agx(vec3 v) {                 // AgX base transform, polynomial sigmoid fit
  v = pw(max(v, vec3(0.0)), vec3(1.36)); v = mix(vec3(dot(v, vec3(0.2126, 0.7152, 0.0722))), v, 1.24);
   return clamp(outM * v, 0.0, 1.0);
 }
+// Warp: light torn into long radial streaks around a dark, ragged throat. The pattern lives on a cylinder around the
+// direction of travel, so it keeps its place when the pilot looks around and from the outside cameras.
+vec3 warpTunnel(vec2 frag, inout vec3 c) {
+  vec3 d = viewRay(frag), a = WARP_DIR; float ct = dot(d, a); vec3 s = d - a * ct; float st = length(s); s /= max(st, 1e-5);
+  vec3 u = normalize(cross(a, abs(a.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0))), v = cross(a, u); vec2 e = vec2(dot(s, u), dot(s, v));
+  float th = atan(st, ct), z = log(max(th, 0.01)); float f = smoothstep(0.30, 0.95, WARP_FIELD), t = TIME;
+  // Streaks: very fine around the axis, long along it, in three depths that rush past at different speeds.
+  float n = 0.0; vec3 tint = vec3(0.0);
+  for (int i = 0; i < 3; i++) {
+    float k = float(i), fr_ = 5.0 * pw(2.3, k), sp = 1.5 + 0.9 * k;
+    float w = noise3(vec3(e * fr_, z * (1.5 + 0.5 * k) - t * sp + 11.0 * k)) + 0.55 * noise3(vec3(e * fr_ * 3.7, z * 2.1 - t * sp * 1.3 + 5.0 * k)) + 0.35 * noise3(vec3(e * fr_ * 11.0, z * 2.6 - t * sp * 1.6));
+    n += pw(sat(0.40 + 0.95 * w), 3.2) * (1.25 - 0.28 * k);
+  }
+  // Muted colour in broad patches: lavender grey, teal, moss green, plum and a little amber.
+  float h1 = noise3(vec3(e * 1.9, z * 0.8 - t * 0.55)), h2 = noise3(vec3(e * 2.6 + 7.0, z * 0.9 - t * 0.7)), h3 = noise3(vec3(e * 9.0 + 3.0, z * 1.1 - t * 0.9));
+  tint = vec3(0.62, 0.64, 0.80); tint = mix(tint, vec3(0.16, 0.50, 0.62), smoothstep(0.02, 0.42, h1 + 0.3 * h3)); tint = mix(tint, vec3(0.24, 0.50, 0.26), smoothstep(0.10, 0.48, h2 + 0.4 * h3));
+  tint = mix(tint, vec3(0.52, 0.24, 0.58), smoothstep(0.04, 0.45, -h1 + 0.3 * h3)); tint = mix(tint, vec3(0.78, 0.52, 0.26), smoothstep(0.16, 0.50, -h2 - 0.4 * h3) * 0.8);
+  // The throat: a dark hole with torn edges, brightest just outside.
+  float jag = 0.070 * noise3(vec3(e * 3.0, t * 0.6)) + 0.085 * noise3(vec3(e * 14.0, t * 1.3)) + 0.060 * noise3(vec3(e * 40.0, t * 2.2));
+  float r = th + jag; float open = smoothstep(0.135, 0.29, r); float body = mix(1.0, 0.34, smoothstep(0.30, 1.35, th)) * (1.0 - 0.75 * smoothstep(1.6, 2.8, th));
+  float cloud = 0.30 + 1.15 * sat(0.45 + 1.5 * noise3(vec3(e * 1.4 + 2.0, z * 1.2 - t * 0.8)));
+  vec3 glow = mix(tint, vec3(0.80, 0.84, 0.95), 0.55 * smoothstep(0.55, 0.20, r)) * (0.09 + 0.80 * n) * cloud * body * open;
+  c *= 1.0 - f * 0.55 * smoothstep(0.06, 0.20, r);          // stars give way to the streaks, but the destination stays in the throat
+  return glow * f;
+}
 vec3 scene(vec2 uv) { return textureLod(sceneTex, uv, 0.0).rgb; }
 void main() {
   vec2 uv = gl_FragCoord.xy / RES; vec2 suv = uv + SHAKE_UV; float asp = RES.x / RES.y;
@@ -27,6 +52,7 @@ void main() {
     float ca = WARP_FIELD * 0.0032 * (r * r + 0.7 * exp(-x * x));
     c = vec3(scene(suv - e * (bend - ca)).r, scene(suv - e * bend).g, scene(suv - e * (bend + ca)).b);
     c += vec3(0.10, 0.17, 0.26) * WARP_FIELD * WARP_FIELD * 0.030 * exp(-x * x * 0.8) * (0.7 + 0.5 * noise3(vec3(e * 3.0, TIME * 0.7)));
+    vec3 g = warpTunnel(suv * RES, c); c += g / max(EXPOSURE, 0.2) * 0.62;
   } else c = scene(suv);
   vec4 m = textureLod(meshTex, suv, 0.0);      // ship layer is not bent: it rides inside the bubble
   c = c * (1.0 - m.a) + m.rgb;

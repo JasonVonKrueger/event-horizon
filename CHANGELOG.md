@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0 - 2026-12-27
+Phase 4, interstellar exploration, second pass, with a new cockpit and a new warp view.
+- New cockpit: worn grey-green Y-shaped struts, overhead boxes with loose cables, and a console that wraps around the seat with keypads, knobs, vents, a keyboard, gauges and a twin throttle
+- Four live displays replace the single touchscreen: flight, local space and functions in the centre, warp on the left, destination on the right, orbit on a tablet
+- New warp view: muted coloured streaks rush out of a dark, ragged centre, and their light flickers into the cabin
+- Nebulae rebuilt: crisp billows and filaments, dust lit from inside or from one side, clearer space around the ship
+- Nebulae hold their own stars: young clusters, or the hot remnant that shed the gas. They shift as you fly past
+- Dark and dusty clouds dim and redden the background stars behind them
+- The companion star of the black hole is lensed: arcs, a second image, and an Einstein ring when it passes behind
+- The accretion disk no longer turns to noise when seen from far away
+- Some generated systems are now binaries, a few with a white dwarf. Names, places and worlds are unchanged
+- Fixed: the companion star was drawn in front of the black hole when it was behind it
+- Fixed: turning to face almost exactly backwards could aim the ship too high or too low
+- 17 more simulation tests: Nyx and Abyss worlds, all five nebulae, generated binaries. Slow ones are split to run side by side
+
 ## 1.2.0 - 2026-12-25
 Phase 3, the Helios system, second pass.
 - Rhodan has a rift valley and four shield volcanoes

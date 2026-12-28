@@ -32,6 +32,7 @@ def one(test):
 if __name__ == "__main__":
     jobs = int(sys.argv[sys.argv.index("-j") + 1]) if "-j" in sys.argv else max(1, min(8, (os.cpu_count() or 2) // 2))
     tests = list(ids(unittest.defaultTestLoader.discover(here, "test_simulation.py")))
+    tests.sort(key=lambda n: "Voyage" not in n)         # long flights first, so none is left running alone at the end
     t0 = time.time()
     with ThreadPoolExecutor(jobs) as ex:
         results = list(ex.map(one, tests))

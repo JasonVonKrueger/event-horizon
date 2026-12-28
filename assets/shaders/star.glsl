@@ -21,7 +21,7 @@ void main() {
   vec3 col = vec3(0.0); float alpha = 0.0;
   float cover = b > 0.0 ? sat((1.0 - imp) / pix + 0.5) : 0.0;
   float t = TIME * 0.02;
-  if (cover > 0.0) {
+  if (cover > 0.0 && bd.d[6].x < 0.5) {
     float t0, t1; hitSphere(CENTER, rd, 1.0, t0, t1); if (t0 <= 0.0) t0 = b;
     vec3 P = normalize(rd * t0 - CENTER), p = toBody(P); float mu = max(dot(P, -rd), 0.02);
     float foot = PXANG * t0 / sqrt(mu); float I = 1.0;
@@ -70,7 +70,7 @@ void main() {
         float dd = abs(hgt - arch); float th2 = 0.0022 + 0.010 * h.z * (k == 0 ? 1.0 : 0.35);
         c += mix(vec3(1.0, 0.26, 0.10), vec3(1.0, 0.75, 0.5), float(k) * 0.4) * exp(-dd * dd / (th2 * th2)) * 0.055 * RADIANCE * res * smoothstep(1.15, 0.9, x) * sat(0.25 + 3.0 * noise3(vec3(da * 95.0, hgt * 75.0, t * 5.0 + float(k)))) ; }
     }
-    col += c * (1.0 - cover);
+    col += c * (1.0 - cover) * (bd.d[6].x > 0.5 ? bd.d[6].y : 1.0);
   }
   // Optical glare: eye/lens scatter, falls as 1/theta^2. Strength follows received light.
   float g = GLARE * (0.00042 / (th * th + max(angR * angR, 1.2e-5)) + 0.00045 / (th + 0.03));

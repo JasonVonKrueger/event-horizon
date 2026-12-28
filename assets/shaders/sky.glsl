@@ -35,5 +35,5 @@ void main() {
       float I = exp(-rr * 6.0) * 1.0 + exp(-rr * 2.1) * 0.24 * arms;
       col += mix(vec3(0.80, 0.86, 1.0), vec3(1.0, 0.82, 0.62), exp(-rr * 2.0) * 0.7 + h.z * 0.3) * I * 0.11 * mix(0.35, 1.0, k.x) * exp(-dust); }
   }
-  fragColor = vec4(col, 1.0);
+  fragColor = vec4(col, 0.0);        // alpha collects the opacity of nebulae drawn on top
 }

@@ -85,6 +85,25 @@ def star_catalogue(count, seed):
     return d * dist[:, None], flux, col
 
 
+_NEB_STARS = {}
+
+
+def nebula_stars(d):
+    """[(position in nebula radii, brightness, colour)] of the stars inside a nebula, brightest first."""
+    if d["name"] not in _NEB_STARS:
+        r = rng("nebula stars", d["seed"])
+        kind = d["type"]
+        if kind in ("planetary", "supernova"):          # the hot core that shed the gas
+            rows = [(np.zeros(3), 5.0 if kind == "planetary" else 1.2, 24000.0)]
+        else:
+            n, spread, hot = {"emission": (34, .15, 21000), "reflection": (7, .24, 14000), "dark": (5, .3, 3300)}[kind]
+            f = np.sort(.35 * (1 - r.random(n)) ** (-1 / 1.1))[::-1]
+            f = np.minimum(f, 7.0) * (.35 if kind == "dark" else 1.0)
+            rows = [(r.normal(0, spread, 3), float(f[i]), float(hot * r.uniform(.6, 1.1))) for i in range(n)]
+        _NEB_STARS[d["name"]] = [(p, f, blackbody_rgb(t)) for p, f, t in rows]
+    return _NEB_STARS[d["name"]]
+
+
 # --- procedural star systems --------------------------------------------------
 _SYL = ("al ar be ca da el en er fa ga ha ia il ir ka la lo ma me na ne no or os pha qi ra re ri sa se sha "
         "ta te thu ur va ve vor xa yl ze").split()
@@ -99,6 +118,62 @@ _STAR_TYPES = [  # class, temperature, mass, radius, luminosity, weight
 
 def system_name(r):
     return "".join(r.choice(_SYL) for _ in range(int(r.integers(2, 4)))).capitalize()
+
+
+def _companion(r, primary, first_orbit_au):
+    """Second star of a close binary and its separation in AU, or None if no stable orbit fits.
+
+    Main-sequence values follow the usual mass-luminosity and mass-radius power laws. Planets circle
+    both stars, which is stable beyond about three separations (Holman and Wiegert 1999).
+    """
+    m1 = primary["mass_sun"]
+    sep = first_orbit_au * float(r.uniform(.17, .29))
+    if r.random() < .45 and sep > .04:                      # room for a safe arrival distance
+        # the burnt-out core of a once heavier star
+        m, rad, temp, cls = float(r.uniform(.5, .75)), .0125, float(r.uniform(9000, 24000)), "White dwarf"
+        lum = rad ** 2 * (temp / 5772) ** 4
+    else:
+        m = m1 * float(r.uniform(.35, .97))
+        lum = min(.23 * m ** 2.3 if m < .43 else m ** 3.8, primary["luminosity"] * .97)
+        rad = min(m ** .85, primary["radius_sun"])
+        temp = 5772 * (lum / rad ** 2) ** .25
+        cls = next(c for t, c in ((3850, "Red dwarf"), (5200, "Orange dwarf"), (6000, "Yellow dwarf"), (7500, "White star"), (1e9, "Blue-white star")) if temp < t)
+    if sep < 3.2 * (primary["radius_sun"] + rad) * .00465:
+        return None
+    return dict(kind="star", mass_sun=m, radius_sun=rad, temp_k=round(temp), luminosity=lum,
+                day_h=float(r.uniform(30, 500)), shader={"activity": float(r.uniform(.3, 1)) if rad > .1 else 0.0},
+                **{"class": f"{cls} companion"}), sep
+
+
+def _make_binary(cell, universe_seed, name, bodies):
+    """Turn some single-star records into binaries.
+
+    Uses its own random stream, so names, places and planets stay the same as without it.
+    """
+    r = rng("binary", universe_seed, *cell)
+    star = bodies[0]
+    if r.random() > .42 or star["radius_sun"] > 5:
+        return bodies
+    found = _companion(r, star, bodies[1]["orbit"]["a_au"])
+    if not found:
+        return bodies
+    b, sep = found
+    bary = f"{name} Barycentre"
+    m1, m2 = star["mass_sun"], b["mass_sun"]
+    orbit = dict(a_au=sep, e=float(r.uniform(0, .12)), i=float(r.normal(0, 3)), node=float(r.uniform(0, 360)), m0=float(r.uniform(0, 360)),
+                 mu_mass_sun=m1 + m2)
+    # Orbits widen with the added light, which keeps every world at its original temperature.
+    k = math.sqrt(1 + b["luminosity"] / star["luminosity"])
+    for d in bodies[1:]:
+        if d.get("parent") == name:
+            d["parent"] = bary
+            d["orbit"]["a_au"] *= k
+            for q in ("belt_inner_au", "belt_outer_au"):
+                if q in d:
+                    d[q] *= k
+    star.update(name=f"{name} A", parent=bary, orbit=dict(orbit, bary_scale=m2 / (m1 + m2)))
+    b.update(name=f"{name} B", parent=bary, orbit=dict(orbit, bary_scale=-m1 / (m1 + m2)))
+    return [{"name": bary, "kind": "barycenter", "mass_sun": m1 + m2, "radius_km": 1}, star, b] + bodies[1:]
 
 
 def generate_system(cell, universe_seed):
@@ -131,8 +206,11 @@ def generate_system(cell, universe_seed):
                        "arrival_km": 16, "radius_km": 130, "belt_inner_au": a * .85, "belt_outer_au": a * 1.15,
                        "orbit": {"a_au": a, "e": 0.03, "i": 2, "m0": float(r.uniform(0, 360))},
                        "rocks": {"density": float(r.uniform(.6, 1.8)), "types": [0.4, 0.2, 0.25, 0.15]}})
-    return {"name": name.upper(), "pos_ly": pos, "description": f"Uncharted system. Primary: {cls}.", "seed": int(r.integers(1, 9999)),
-            "procedural": True, "arrival": {"body": bodies[1]["name"], "distance_radii": 4.5}, "bodies": bodies}
+    seed, first = int(r.integers(1, 9999)), bodies[1]["name"]
+    bodies = _make_binary(cell, universe_seed, name, bodies)
+    pair = f" Binary, with a {bodies[2]['class'].lower()}." if bodies[0]["kind"] == "barycenter" else ""
+    return {"name": name.upper(), "pos_ly": pos, "description": f"Uncharted system. Primary: {cls}.{pair}", "seed": seed,
+            "procedural": True, "arrival": {"body": first, "distance_radii": 4.5}, "bodies": bodies}
 
 
 def _rocky_shader(r, teq):

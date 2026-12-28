@@ -34,7 +34,7 @@ float panels(vec2 p, float size, float foot, out float id, out vec2 bump) {
 vec2 envBRDF(float r, float nv) { vec4 c0 = vec4(-1, -0.0275, -0.572, 0.022), c1 = vec4(1, 0.0425, 1.04, -0.04), k = r * c0 + c1; float a = min(k.x * k.x, exp2(-9.28 * nv)) * k.x + k.y; return vec2(-1.04, 1.04) * a + k.zw; }
 
 void main() {
-  vec3 N = normalize(vN), ng = N, V = normalize(-vW); if (dot(N, V) < 0.0 && vExt.z < 5.5) N = -N;
+  vec3 N = normalize(vN), ng = N, V = normalize(-vW); if (dot(N, V) < 0.0 && abs(vExt.z - 6.0) > 0.5) N = -N;
   vec3 alb = vCol.rgb; float metal = vCol.w, rough = vPrm.x, emis = vPrm.y, pan = vPrm.z, ao = vPrm.w; vec3 E = vec3(0.0);
   float kind = floor(vExt.z + 0.5), foot = length(fwidth(vP)); float cav = 1.0; vec3 dN = vec3(0.0);
   if (ROCKS > 0.5) {
@@ -83,6 +83,17 @@ void main() {
     float g = fbm(vP, 9.0, 3, 0.62, foot), s = noise3(vP * vec3(210.0, 38.0, 210.0)) * sat(0.004 / foot);
     alb *= 1.0 + 0.26 * g + 0.10 * s; rough = clamp(rough + 0.20 * g + 0.08 * s, 0.10, 1.0);
   }
+  if (kind == 7.0) {                                                      // old paint: stains, rubbed edges, chips down to bare metal
+    float big = fbm(vP, 3.2, 5, 0.6, foot), fine = fbm(vP + 5.0, 26.0, 4, 0.62, foot);
+    float streak = noise3(vP * vec3(34.0, 34.0, 2.6)) + 0.5 * noise3(vP * vec3(90.0, 90.0, 5.0)) * sat(0.008 / foot);
+    alb *= mix(vec3(1.0), vec3(0.60, 0.57, 0.50), sat(0.25 + 0.9 * big + 0.55 * streak) * 0.62);
+    alb *= mix(vec3(0.62, 0.60, 0.55), vec3(1.0), smoothstep(0.25, 0.75, ao));                       // grime gathers in corners
+    // Chips are small, and gather in patches where hands and boots reach.
+    float wear = fbm(vP + 2.0, 60.0, 4, 0.62, foot) + 0.40 * smoothstep(0.05, 0.45, big) + 0.35 * fine; float chip = smoothstep(0.60, 0.66, wear), rim = smoothstep(0.50, 0.61, wear) - chip;
+    float scr = smoothstep(0.52, 0.60, noise3(vP * vec3(18.0, 260.0, 260.0)) + 0.35 * big) * sat(0.0022 / foot); chip = max(chip, scr * 0.5);
+    alb = mix(alb, vec3(0.36, 0.37, 0.36), chip * 0.85); alb = mix(alb, alb * 1.35, sat(rim) * 0.5);
+    metal = mix(metal, 0.75, chip); rough = clamp(mix(rough + 0.22 * big + 0.12 * fine, 0.36, chip), 0.15, 1.0);
+  }
   float nv = max(dot(N, V), 0.02);
   if (kind == 6.0) {                                                      // canopy glass
     vec3 R = reflect(-V, N); float F = 0.04 + 0.96 * pw(1.0 - abs(dot(N, V)), 5.0); vec3 e = textureLod(envTex, equirectFromDir(R), 0.0).rgb * ENV_GAIN;
@@ -100,10 +111,12 @@ void main() {
   c += (dc * irr + min(spec, vec3(8.0)) * (F0 * br.x + br.y) * mix(1.0, ao, 0.7)) * ao * ENV_GAIN;
   if (CABIN > 0.0) {                                                      // instrument glow and dim cabin lamps
     vec3 no = normalize(vNo), q = vP - vec3(0.0, 22.05, 1.62), lit = vec3(0.0);           // q: metres from the pilot's eye
-    vec3 a = vec3(0.0, 0.78, -0.30) - q; float d = dot(a, a); lit += vec3(0.34, 0.58, 0.80) * sat(dot(no, normalize(a)) * 0.75 + 0.25) * 0.150 / (0.10 + d);   // monitors
+    vec3 a = vec3(0.0, 0.80, -0.30) - q; float d = dot(a, a); lit += vec3(0.34, 0.58, 0.80) * sat(dot(no, normalize(a)) * 0.75 + 0.25) * 0.150 / (0.10 + d);   // monitors
     a = vec3(0.0, 0.62, 0.36) - q; d = dot(a, a); lit += vec3(0.52, 0.68, 0.92) * sat(dot(no, normalize(a)) * 0.85 + 0.15) * 0.170 / (0.12 + d);                // overhead
     a = vec3(0.0, 0.10, -0.95) - q; d = dot(a, a); lit += vec3(1.0, 0.62, 0.34) * sat(dot(no, normalize(a))) * 0.090 / (0.10 + d);                              // footwell
-    lit += vec3(0.78, 0.86, 1.0) * (0.050 + 0.045 * sat(no.z));
+    lit += vec3(0.80, 0.88, 0.96) * (0.085 + 0.050 * sat(no.z)); lit += vec3(0.80, 0.86, 0.92) * 0.42 * sat(-no.y) * smoothstep(-0.32, 0.25, q.z);     // soft light from behind on the window frame
+    // Warp light falls in through the windows and flickers.
+    lit += vec3(0.50, 0.52, 0.68) * WARP_FIELD * WARP_FIELD * sat(dot(no, normalize(vec3(0.0, 2.2, 0.5) - q)) * 0.7 + 0.3) * (0.20 + 0.07 * noise3(vec3(TIME * 5.0, 2.0, 7.0)));
     c += dc * CABIN * ao * lit;
     float sp = pw(sat(dot(N, normalize(V - normalize(q) * 0.2 + vec3(0.0, 0.0, 0.5)))), 40.0); c += F0 * sp * CABIN * ao * vec3(0.30, 0.50, 0.75) * 0.10;
   }

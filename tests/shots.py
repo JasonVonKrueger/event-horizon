@@ -86,6 +86,21 @@ SHOTS = {
     "relay": lambda: near("Wayfarer Relay", .022, "helios"),
     "comet": lambda: near("Comet Veyra", 90000, "helios"),
     "nucleus": lambda: near("Comet Veyra", 22, "helios"),
+    "binary": lambda: pair("nyx", 14),
+    "binary_far": lambda: pair("nyx", 60),
+    "dwarf": lambda: pair("proc:1,1,-2", 14),
+    "companion": lambda: behind("Abyss", "Leucothea", 170, 14),
+    "einstein": lambda: behind("Abyss", "Leucothea", 170, .3),
+    "arcs": lambda: behind("Abyss", "Leucothea", 170, 2.2),
+    "proc1": lambda: (generated(0), False),
+    "proc2": lambda: (generated(1), False),
+    "proc3": lambda: (generated(2), False),
+    "proc4": lambda: (generated(3), False),
+    "neb_edge": lambda: (neb("Veil", 1.2, 62), False),
+    "neb_blue_in": lambda: (neb("Cobalt", .55, 62), False),
+    "neb_dark_in": lambda: (neb("Hollow", 1.1, 62), False),
+    "neb_pn_in": lambda: (neb("Iris", .8, 62), False),
+    "neb_snr_in": lambda: (neb("Cassandra", .7, 62), False),
     "neb_veil": lambda: (neb("Veil", 2.6), False),
     "neb_in": lambda: (neb("Veil", .5), False),
     "neb_blue": lambda: (neb("Cobalt", 2.4), False),
@@ -126,6 +141,50 @@ def neb(name, d, fov=50):
     sim.ship.pos = (ly - sim.system.pos_ly) * rn.LY
     m = op.quat_matrix(op.quat_look(a, [0, 0, 1]))
     return dict(pos=sim.ship.pos.copy(), off=np.zeros(3), r=m[:, 0], u=m[:, 2], f=m[:, 1], fov=math.radians(fov), mode="NONE", ly=ly)
+
+
+def go_system(key):
+    if sim.system.key != key:
+        sim._load_system(key)
+        sim.ship.ref = sim.system.root
+        sim.nav.refresh_markers(True)
+
+
+def look(pos, f, fov):
+    """Free camera at a system position (km), looking along *f*."""
+    sim.ship.ref = sim.system.root
+    sim.ship.pos = pos - sim.states[sim.system.root][0]
+    m = op.quat_matrix(op.quat_look(f, [0, 0, 1]))
+    return dict(pos=pos, off=np.zeros(3), r=m[:, 0], u=m[:, 2], f=m[:, 1], fov=math.radians(fov), mode="NONE", ly=sim.system.pos_ly + pos / rn.LY)
+
+
+def pair(key, radii, fov=50):
+    """Both stars of a binary, seen from the side, *radii* combined star radii away or far enough to frame them."""
+    go_system(key)
+    a, b = sim.system.stars[:2]
+    pa, pb = sim.states[a][0], sim.states[b][0]
+    s = pb - pa
+    d = max(op.norm(s) * .9, radii * (a.radius + b.radius))
+    v = op.unit(np.cross(s, [0, 0, 1.0]) + np.array([0, 0, .25]) * op.norm(s))
+    mid = (pa + pb) / 2
+    return look(mid + v * d, -v, fov), False
+
+
+def behind(hole, star, rs, deg, fov=50):
+    """Black hole in the centre with a star *deg* degrees from directly behind it."""
+    go_system("abyss")
+    h, s = sim.system.by_name[hole], sim.system.by_name[star]
+    to = op.unit(sim.states[s][0] - sim.states[h][0])
+    side = op.unit(np.cross(to, [0, 0, 1.0]))
+    f = to * math.cos(math.radians(deg)) + side * math.sin(math.radians(deg))
+    return look(sim.states[h][0] - f * h.radius * rs, f, fov), False
+
+
+def generated(i):
+    """Arrival world of the i-th nearest generated system."""
+    ms = sorted((m for m in sim.universe.markers(np.zeros(3)) if m.key.startswith("proc")), key=lambda m: op.norm(m.pos_ly))
+    go_system(ms[i].key)
+    return view(sim.system.d["arrival"]["body"], 3.0, 55)
 
 
 from camera import CameraRig
