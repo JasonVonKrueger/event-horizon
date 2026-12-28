@@ -1,0 +1,369 @@
+"""Headless simulation tests. Run: python tests/run_tests.py (needs numpy; Blender's python works)."""
+import math
+import os
+import sys
+import unittest
+import numpy as np
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+import configuration as cfg
+import orbital_physics as op
+import procedural_generation as pg
+import warp_drive as wd
+import black_hole
+import save_system
+from configuration import C, LY, AU
+from simulation import Simulation
+
+DT = 1 / 60
+
+
+def run(sim, seconds, until=None):
+    t = 0
+    while t < seconds:
+        sim.update(DT)
+        t += DT
+        if until and until():
+            return t
+    return None if until else t
+
+
+class Physics(unittest.TestCase):
+    def test_kepler_matches_propagation(self):
+        mu = 398600.4
+        p0, v0 = op.kepler_state(12000, .4, .5, 1, 2, .3, mu, 0)
+        p1, v1 = op.kepler_state(12000, .4, .5, 1, 2, .3, mu, 50000)
+        r, v = op.propagate(p0, v0, mu, 50000)
+        self.assertLess(op.norm(r - p1), 1e-3)
+        self.assertLess(op.norm(v - v1), 1e-6)
+
+    def test_leapfrog_orbit_energy(self):
+        mu, p = 398600.4, np.array([7000.0, 0, 0])
+        v = np.array([0, op.circular_velocity(mu, 7000), 0])
+        for _ in range(60000):
+            p, v = op.leapfrog(p, v, lambda x: op.gravity(x, mu), .1)
+        self.assertAlmostEqual(op.norm(p) / 7000, 1, places=5)
+
+    def test_schwarzschild(self):
+        self.assertAlmostEqual(op.schwarzschild_radius(cfg.M_SUN), 2.953, places=2)
+
+    def test_quaternion_look(self):
+        for f in ([0, 1, 0], [1, 2, 3], [0, 0, 1], [0, -1, 0]):
+            m = op.quat_matrix(op.quat_look(f, [0, 0, 1]))
+            np.testing.assert_allclose(m[:, 1], op.unit(f), atol=1e-9)
+            self.assertAlmostEqual(np.linalg.det(m), 1)
+
+    def test_units(self):
+        self.assertEqual(cfg.fmt_distance(850), "850 km")
+        self.assertEqual(cfg.fmt_distance(384400), "384,400 km")
+        self.assertEqual(cfg.fmt_distance(1.52 * AU), "1.52 AU")
+        self.assertEqual(cfg.fmt_distance(4.37 * LY), "4.37 light-years")
+
+
+class Procedural(unittest.TestCase):
+    def test_determinism(self):
+        a, b = (pg.asteroid_chunk((1, -2, 0), 14, 1, [1, 1, 1, 1], 160, 5) for _ in range(2))
+        np.testing.assert_array_equal(a, b)
+        found = [pg.generate_system((i, 1, 2), 7401) for i in range(12)]
+        self.assertEqual(found, [pg.generate_system((i, 1, 2), 7401) for i in range(12)])
+        self.assertTrue(any(found))
+
+    def test_generated_systems_load(self):
+        sim = Simulation()
+        n = 0
+        for m in sim.nav.markers:
+            if m.kind == "system" and m.key.startswith("proc"):
+                s = sim.universe.load(m.key)
+                self.assertTrue(all(np.isfinite(p).all() for p, _ in s.positions(1e7).values()))
+                n += 1
+        self.assertGreater(n, 5)
+
+
+class Warp(unittest.TestCase):
+    def test_factor_table(self):
+        t = cfg.DEFAULT_SETTINGS["warp"]["factors_c"]
+        for f in range(1, 10):
+            self.assertAlmostEqual(wd.factor_to_speed(f, t) / C / 10 ** (f - 1), 1)
+        self.assertAlmostEqual(wd.speed_to_factor(wd.factor_to_speed(4.6, t), t), 4.6)
+
+    def test_eta_matches_integration(self):
+        w = wd.WarpDrive(cfg.DEFAULT_SETTINGS)
+        w.set_path(np.array([[0, 0, 0], [1e8, 0, 0.0]]), 1000, 100, "planet")
+        eta = w.time_to_go()
+        w.timer = 9
+        t = 0
+        while not w.advance(DT):
+            t += DT
+        self.assertLess(abs(t - eta) / eta, .05)
+
+    def test_detour(self):
+        pts, names, ok = wd.plan_path([-100, 0, 0], [100, 0, 0], [(np.zeros(3), 10, "X")])
+        self.assertTrue(ok)
+        self.assertEqual(names, ["X"])
+        self.assertGreater(min(op.segment_sphere_clearance(pts[i], pts[i + 1], np.zeros(3))[0] for i in range(len(pts) - 1)), 10)
+
+
+class Camera(unittest.TestCase):
+    def test_pose_right_after_switching(self):
+        from camera import CameraRig
+        sim, rig = Simulation(), CameraRig(68)
+        for _ in range(6):
+            off, r, u, f = rig.pose(sim.ship)           # drawn before any update
+            self.assertAlmostEqual(float(np.linalg.norm(f)), 1, 6)
+            self.assertAlmostEqual(float(r @ f), 0, 6)
+            rig.cycle()
+
+
+class Voyage(unittest.TestCase):
+    def test_new_course_right_after_arrival(self):
+        """Turning to face the last destination must not fight the next alignment."""
+        sim = Simulation()
+        self.travel(sim, "Goliath", 15, 95)
+        self.travel(sim, "Aurelia", 15, 95)
+
+    def travel(self, sim, name, tmin, tmax):
+        sim.nav.select(sim.nav.search(name)[0])
+        t = sim.nav.target
+        self.assertTrue(sim.engage_warp(), sim.messages)
+        self.assertIsNotNone(run(sim, 40, lambda: sim.warp.cruising), "never cruised")
+        lowest = [1e30]
+
+        def done():
+            for b in sim.system.bodies:
+                if b.is_massive:
+                    self.assertGreater(op.norm(sim.states[b][0] - sim.ship_pos), b.radius, f"passed through {b.name}")
+            return not sim.warp.cruising
+        took = run(sim, 260, done)
+        self.assertIsNotNone(took)
+        self.assertTrue(tmin <= took <= tmax, f"{name}: {took:.1f}s outside {tmin}-{tmax}")
+        run(sim, 2.5)
+        self.assertFalse(sim.warp.active)
+        self.assertLess(sim.ship.speed, 1000)
+        return t
+
+    def test_first_objective_moon_orbit(self):
+        sim = Simulation()
+        moon = self.travel(sim, "Selene", 5, 16)
+        self.assertIs(sim.ship.ref, moon)
+        d = op.norm(sim.ship.pos)
+        self.assertLess(abs(d - moon.safe_distance) / moon.safe_distance, .05)
+        self.assertTrue(sim.command("orbit"))
+        self.assertIsNotNone(run(sim, 60, lambda: sim.ship.coasting), "orbit not reached")
+        r0 = op.norm(sim.ship.pos)
+        run(sim, 20)
+        self.assertLess(abs(op.norm(sim.ship.pos) - r0) / r0, 1e-3)
+        a, e, *_ = op.orbit_elements(sim.ship.pos, sim.ship.vel, moon.mu)
+        self.assertLess(e, .01)
+        # A full orbit at x100 comes back to the same radius.
+        sim.set_time_index(3)
+        run(sim, 20)
+        self.assertLess(abs(op.norm(sim.ship.pos) - r0) / r0, .02)
+
+    def test_autopilot_full_trip(self):
+        sim = Simulation()
+        sim.nav.select(sim.system.by_name["Selene"])
+        sim.command("autopilot")
+        self.assertIsNotNone(run(sim, 90, lambda: sim.ship.coasting))
+        self.assertEqual(sim.ship.ref.name, "Selene")
+
+    # Every world of Helios: autopilot flies there from Aurelia and settles into a safe circular orbit.
+    def orbits(self, *names):
+        for name in names:
+            sim = Simulation()
+            b = sim.system.by_name[name]
+            sim.nav.select(b)
+            sim.command("autopilot")
+            self.assertIsNotNone(run(sim, 230, lambda: sim.ship.coasting), f"{name}: no orbit")
+            self.assertIs(sim.ship.ref, b)
+            _, e, pe, ap = op.orbit_elements(sim.ship.pos, sim.ship.vel, b.mu)
+            self.assertLess(e, .02, name)
+            self.assertGreater(pe, b.radius + b.atmo_height, name)
+            self.assertLess(ap, b.soi, name)
+
+    def test_helios_orbits_1(self):
+        self.orbits("Cinder", "Rhodan", "Calder")
+
+    def test_helios_orbits_2(self):
+        self.orbits("Goliath", "Brask", "Ysolde")
+
+    def test_helios_orbits_3(self):
+        self.orbits("Orrin", "Seraphine", "Mirelle")
+
+    def test_helios_orbits_4(self):
+        self.orbits("Thole", "Boreal")
+
+    def test_helios_matches_velocity(self):
+        for name in ("The Girdle", "Seraphine Ring Plane", "Comet Veyra", "Comet Ishtal", "Wayfarer Relay"):
+            sim = Simulation()
+            b = sim.system.by_name[name]
+            sim.nav.select(b)
+            sim.command("autopilot")
+            self.assertIsNotNone(run(sim, 230, lambda: sim.autopilot.mode is None and not sim.warp.active), f"{name}: autopilot did not finish")
+            self.assertLess(op.norm(sim.nav.relative_velocity(b)), .05, name)
+
+    def test_helios_orbital_motion(self):
+        sim = Simulation()
+        for b in sim.system.bodies:
+            if b.parent is None or b.period in (None, 0):
+                continue
+            p0, p1, half = (np.asarray(b.local_state(t)[0]) for t in (0, b.period, b.period / 2))
+            self.assertLess(op.norm(p1 - p0) / op.norm(p0), 1e-3, f"{b.name} does not close its orbit")
+            self.assertGreater(op.norm(half - p0) / op.norm(p0), .3, f"{b.name} does not move")
+            if b.kind == "moon":
+                self.assertLess(op.norm(p0), b.parent.soi, f"{b.name} is outside the reach of {b.parent.name}")
+                self.assertGreater(op.norm(p0), b.parent.radius * 2, b.name)
+
+    # The grand tour, split into legs that each start where the previous one ends.
+    def leg(self, system, start, stops):
+        sim = Simulation()
+        if system != "helios":
+            sim._load_system(system)
+        if start == "deep":
+            veil = next(n for n in sim.universe.nebulae if "Veil" in n.name)
+            sim.ship.ref = sim.system.root
+            sim.ship.pos = (veil.pos_ly - sim.system.pos_ly) * LY * .8
+        else:
+            body = sim.system.by_name[start]
+            sim.ship.ref = body
+            sim.ship.pos = op.unit([1, -.6, .3]) * body.safe_distance
+        sim.nav.refresh_markers(True)
+        for name, a, b in stops:
+            self.travel(sim, name, a, b)
+        return sim
+
+    def test_tour_1_inner(self):
+        sim = self.leg("helios", "Aurelia", [("Rhodan", 15, 48), ("The Girdle", 15, 60), ("Goliath", 15, 95)])
+        self.assertIn("Goliath", sim.discoveries)
+
+    def test_tour_2_outer(self):
+        self.leg("helios", "Goliath", [("Seraphine Ring", 25, 95), ("Boreal", 30, 95)])
+
+    def test_tour_3_comet_star(self):
+        self.leg("helios", "Boreal", [("Comet Veyra", 15, 95), ("Helios", 15, 95)])
+
+    def test_tour_4_interstellar(self):
+        sim = self.leg("helios", "Helios", [("Nyx", 30, 125), ("Ignis", 15, 50)])
+        self.assertEqual(sim.system.key, "nyx")
+
+    def test_tour_5_station_nebula(self):
+        self.leg("nyx", "Ignis", [("Erebus Station", 15, 50), ("Veil", 30, 125)])
+
+    def test_tour_6_abyss(self):
+        sim = self.leg("nyx", "deep", [("Abyss", 30, 185), ("Remnant", 5, 45), ("Leucothea", 10, 50)])
+        self.assertEqual(sim.system.key, "abyss")
+
+    def test_blocked_route_is_curved(self):
+        sim = Simulation()
+        e, m = sim.system.by_name["Aurelia"], sim.system.by_name["Selene"]
+        sim.ship.pos = -op.unit(sim.states[m][0] - sim.states[e][0]) * 20000
+        self.travel(sim, "Selene", 5, 17)
+
+    def test_emergency_cancel(self):
+        sim = Simulation()
+        sim.nav.select(sim.nav.search("Goliath")[0])
+        sim.engage_warp()
+        run(sim, 40, lambda: sim.warp.cruising)
+        run(sim, 6)
+        sim.command("warp")
+        run(sim, 2)
+        self.assertFalse(sim.warp.active)
+        self.assertLess(sim.ship.speed, 10)
+
+    def test_free_warp_cannot_enter_planet(self):
+        sim = Simulation()
+        e = sim.system.by_name["Aurelia"]
+        sim.ship.q = op.quat_look(-sim.ship.pos, [0, 0, 1])
+        sim.nav.target = None
+        sim.warp.factor = 5
+        sim.engage_warp()
+        run(sim, 30, lambda: sim.warp.state == wd.EXIT)
+        self.assertGreater(op.norm(sim.ship.pos), e.exclusion_radius)
+
+    def test_inhibited_in_well(self):
+        sim = Simulation()
+        sim.ship.pos = op.unit(sim.ship.pos) * 6400
+        self.assertFalse(sim.engage_warp())
+
+
+class Flight(unittest.TestCase):
+    def test_newtonian_conserves_momentum(self):
+        sim = Simulation()
+        sim.command("toggle_assist")
+        sim.ship.ref = sim.system.root
+        sim.ship.pos = np.array([30 * AU, 5 * AU, 3 * AU])
+        sim.controls.held.add("forward")
+        run(sim, 2)
+        sim.controls.held.clear()
+        v = sim.ship.vel.copy()
+        self.assertGreater(op.norm(v), .05)
+        sim.controls.mouse = [.3, .1]
+        run(sim, 5)
+        np.testing.assert_allclose(sim.ship.vel, v, atol=1e-6)
+
+    def test_assisted_brakes(self):
+        sim = Simulation()
+        sim.controls.held.add("forward")
+        run(sim, 2)
+        self.assertGreater(sim.ship.speed, 50)
+        sim.controls.held.clear()
+        run(sim, 12)
+        self.assertLess(sim.ship.speed, 1)
+
+    def test_impact_and_recovery(self):
+        sim = Simulation()
+        sim.ship.pos = op.unit(sim.ship.pos) * 6300
+        run(sim, .1)
+        self.assertTrue(sim.destroyed)
+        run(sim, 6)
+        self.assertIsNone(sim.destroyed)
+        self.assertGreater(op.norm(sim.ship.pos), 6400)
+
+    def test_black_hole_capture(self):
+        sim = Simulation()
+        sim._load_system("abyss")
+        bh = sim.system.black_hole
+        sim.ship.ref = bh
+        sim.ship.pos = np.array([bh.radius * 60, 0, 20.0])
+        sim.save_checkpoint()
+        run(sim, 3)
+        self.assertGreater(op.norm(sim.ship.pos), bh.radius * 55, "hover should hold at 60 rs")
+        pnr = black_hole.point_of_no_return(bh, sim.flight.max_acceleration) / bh.radius
+        self.assertTrue(1.5 < pnr < 12, pnr)
+        sim.ship.pos = np.array([bh.radius * pnr * .7, 0, 0])
+        sim.controls.held.update({"boost", "up"})
+        self.assertIsNotNone(run(sim, 60, lambda: sim.destroyed), "should be captured")
+        self.assertIn("HORIZON", sim.destroyed[0])
+
+    def test_rock_collision(self):
+        sim = Simulation()
+        belt = sim.system.by_name["The Girdle"]
+        sim.ship.ref = belt
+        sim.ship.pos = np.array([5.0, 0, 0])
+        sim.rocks.update(sim)
+        self.assertGreater(len(sim.rocks.data), 300)
+        rock = sim.rocks.data[np.argmax(sim.rocks.data[:, 3])]
+        sim.ship.pos = rock[:3] + np.array([rock[3] + .2, 0, 0])
+        sim.ship.vel = np.array([-.1, 0, 0])
+        sim.command("toggle_assist")
+        run(sim, .2)
+        self.assertIsNotNone(sim.proximity)
+        self.assertIsNotNone(run(sim, 6, lambda: sim.ship.integrity < 1))
+        self.assertGreater(op.norm(sim.ship.pos - rock[:3]), rock[3] * .9)
+
+
+class SaveLoad(unittest.TestCase):
+    def test_round_trip(self):
+        sim = Simulation()
+        sim.nav.select(sim.nav.search("Goliath")[0])
+        run(sim, 1)
+        save_system.save(sim, "_test")
+        b = Simulation()
+        run(b, 2)
+        save_system.load(b, "_test")
+        os.remove(os.path.join(cfg.SAVES, "_test.json"))
+        np.testing.assert_array_equal(b.ship.pos, sim.ship.pos)
+        self.assertEqual(b.t, sim.t)
+        self.assertEqual(b.nav.target.name, "Goliath")
+
+
+if __name__ == "__main__":
+    unittest.main()

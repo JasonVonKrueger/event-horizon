@@ -1,0 +1,3 @@
+# Blender 5.3 includes everything the simulator needs.
+# Only for running tests/run_tests.py with a Python outside Blender:
+numpy>=1.26

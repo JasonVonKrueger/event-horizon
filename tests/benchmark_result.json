@@ -1,0 +1,48 @@
+{
+ "size": [
+  1920,
+  1080
+ ],
+ "ms": {
+  "LOW": {
+   "Aurelia": 18.27,
+   "Selene low": 19.29,
+   "Seraphine rings": 17.92,
+   "Ignis": 16.3,
+   "Abyss": 12.46,
+   "Veil nebula": 14.74
+  },
+  "MEDIUM": {
+   "Aurelia": 20.73,
+   "Selene low": 21.87,
+   "Seraphine rings": 19.85,
+   "Ignis": 17.96,
+   "Abyss": 14.32,
+   "Veil nebula": 13.75
+  },
+  "HIGH": {
+   "Aurelia": 24.1,
+   "Selene low": 25.08,
+   "Seraphine rings": 21.84,
+   "Ignis": 20.4,
+   "Abyss": 17.02,
+   "Veil nebula": 17.04
+  },
+  "ULTRA": {
+   "Aurelia": 25.72,
+   "Selene low": 30.27,
+   "Seraphine rings": 23.53,
+   "Ignis": 22.91,
+   "Abyss": 20.29,
+   "Veil nebula": 18.75
+  },
+  "CINEMATIC": {
+   "Aurelia": 34.83,
+   "Selene low": 43.53,
+   "Seraphine rings": 26.72,
+   "Ignis": 33.11,
+   "Abyss": 31.71,
+   "Veil nebula": 23.06
+  }
+ }
+}

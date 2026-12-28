@@ -1,0 +1,121 @@
+{
+  "forward": [
+    "W"
+  ],
+  "reverse": [
+    "S"
+  ],
+  "left": [
+    "A"
+  ],
+  "right": [
+    "D"
+  ],
+  "up": [
+    "R"
+  ],
+  "down": [
+    "F"
+  ],
+  "roll_left": [
+    "Q"
+  ],
+  "roll_right": [
+    "E"
+  ],
+  "boost": [
+    "LEFT_SHIFT",
+    "RIGHT_SHIFT"
+  ],
+  "brake": [
+    "SPACE"
+  ],
+  "match_velocity": [
+    "X"
+  ],
+  "toggle_assist": [
+    "G"
+  ],
+  "target_reticle": [
+    "T"
+  ],
+  "cycle_target": [
+    "TAB"
+  ],
+  "map": [
+    "M"
+  ],
+  "autopilot": [
+    "P"
+  ],
+  "orbit": [
+    "O"
+  ],
+  "warp": [
+    "J"
+  ],
+  "warp_up": [
+    "EQUAL",
+    "PLUS",
+    "NUMPAD_PLUS"
+  ],
+  "warp_down": [
+    "MINUS",
+    "NUMPAD_MINUS"
+  ],
+  "smart_cruise": [
+    "K"
+  ],
+  "camera": [
+    "C"
+  ],
+  "hud": [
+    "H"
+  ],
+  "help": [
+    "F1"
+  ],
+  "save": [
+    "F5"
+  ],
+  "load": [
+    "F9"
+  ],
+  "screenshot": [
+    "F12"
+  ],
+  "pause": [
+    "ESC"
+  ],
+  "scan": [
+    "V"
+  ],
+  "search": [
+    "SLASH"
+  ],
+  "return_previous": [
+    "BACK_SPACE"
+  ],
+  "time_faster": [
+    "PERIOD"
+  ],
+  "time_slower": [
+    "COMMA"
+  ],
+  "accel_up": [
+    "RIGHT_BRACKET"
+  ],
+  "accel_down": [
+    "LEFT_BRACKET"
+  ],
+  "look": [
+    "RIGHTMOUSE",
+    "LEFT_ALT"
+  ],
+  "zoom_in": [
+    "WHEELUPMOUSE"
+  ],
+  "zoom_out": [
+    "WHEELDOWNMOUSE"
+  ]
+}

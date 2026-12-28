@@ -1,0 +1,64 @@
+{
+ "points_of_interest": [
+  {
+   "system": "helios",
+   "anchor": "Selene",
+   "name": "Tranquil Monolith",
+   "text": "A 1:4:9 basalt slab stands alone on the regolith. Survey classification: natural. The surveyor's note reads: 'I do not think so.'"
+  },
+  {
+   "system": "helios",
+   "anchor": "Mirelle",
+   "name": "Mirelle south-polar plumes",
+   "text": "Salt-water geysers vent through the fractured south polar ice and feed the outer ring."
+  },
+  {
+   "system": "helios",
+   "anchor": "Goliath",
+   "name": "The Red Anvil",
+   "text": "An anticyclone wider than Aurelia. It has been turning for at least four centuries."
+  },
+  {
+   "system": "helios",
+   "anchor": "Calder",
+   "name": "Calder's bright floor",
+   "text": "Salt deposits in a young crater: the residue of brine that reached the surface and boiled away."
+  },
+  {
+   "system": "helios",
+   "anchor": "Brask",
+   "name": "Brask vent field",
+   "text": "Goliath's tides knead the moon's interior until it melts. Sulphur dioxide plumes rise two hundred kilometres and fall back as frost."
+  },
+  {
+   "system": "helios",
+   "anchor": "Rhodan",
+   "name": "The Long Rift",
+   "text": "A canyon system a fifth of the way around the planet. Its walls record four billion years of dust, water and dust again."
+  },
+  {
+   "system": "nyx",
+   "anchor": "Erebus Station",
+   "name": "Erebus log 0417",
+   "text": "'The Veil brightens every ninth day. We have stopped calling it variable. We have started calling it periodic.'"
+  },
+  {
+   "system": "nyx",
+   "anchor": "Ignis",
+   "name": "Caldera Row",
+   "text": "Eleven shield volcanoes in line, each a hot spot's footprint across a drifting crust."
+  },
+  {
+   "system": "abyss",
+   "anchor": "Probe Lethe",
+   "name": "Lethe's clock",
+   "text": "The probe's clock runs slow against yours. It has spent years closer in than any orbit it could have left."
+  },
+  {
+   "system": "abyss",
+   "anchor": "Abyss",
+   "name": "Photon ring",
+   "text": "Light that has circled the hole before escaping. Some of what you see left the far side of the disk."
+  }
+ ]
+}

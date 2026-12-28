@@ -1,0 +1,211 @@
+"""Contents of the cockpit touchscreen. Every value and plot comes from the simulation."""
+import math
+import numpy as np
+import gpu
+import orbital_physics as op
+import warp_drive as wd
+from configuration import fmt_distance, fmt_speed, fmt_time
+from renderer_constants import SCREENS, SCREEN_ATLAS
+
+WHITE, DIM, CYAN = (.88, .93, .96), (.42, .54, .62), (.36, .76, .95)
+AMBER, RED, GREEN, BLUE = (1.0, .66, .22), (1.0, .28, .22), (.40, .95, .55), (.16, .34, .55)
+BACK = (.010, .026, .044)
+ORDER = ["nav", "flight", "nav", "warp", "nav", "target", "nav", "orbit", "nav", "touch"]
+
+
+class Screens:
+    def __init__(self, sim, painter):
+        self.sim, self.p = sim, painter
+        self.i, self.time = 0, -1.0
+        self.full = True
+
+    def draw(self, renderer):
+        """Redraw one zone every 1/30 s, so the cost is spread evenly. The first call draws all."""
+        t = renderer.target("mfd", *SCREEN_ATLAS)
+        new = renderer.screen_tex is not t.texture_color
+        renderer.screen_tex = t.texture_color
+        now = self.sim.elapsed
+        if not (new or self.full) and 0 <= now - self.time < 1 / 30:
+            return
+        self.time = now
+        todo = [n for n in SCREENS if n != "wide"] if new or self.full else [ORDER[self.i % len(ORDER)]]
+        self.i += 1
+        self.full = False
+        with t.bind():
+            gpu.state.viewport_set(0, 0, *SCREEN_ATLAS)
+            for n in todo:
+                self.ox, self.oy, self.w, self.h = SCREENS[n]
+                p = self.p
+                p.begin(*SCREEN_ATLAS, 1.0)
+                p.rect(self.ox, self.oy, self.w, self.h, BACK, 1)
+                getattr(self, "_" + n)()
+                p.flush()
+
+    # -- small vocabulary in local pixels ----------------------------------------
+    def t(self, x, y, s, size=16, c=WHITE, a=.95, al="l"):
+        self.p.text(self.ox + x, self.oy + y, s, size, c, a, al)
+
+    def fit(self, x, y, s, size, width, c=WHITE, al="r"):
+        s = str(s)
+        while self.p.width(s, size) > width and size > 9:
+            size -= 1
+        self.t(x, y, s, size, c, .95, al)
+
+    def l(self, x0, y0, x1, y1, c=CYAN, a=.6, w=1.8):
+        self.p.line(self.ox + x0, self.oy + y0, self.ox + x1, self.oy + y1, c, a, w)
+
+    def r(self, x, y, w, h, c=CYAN, a=.9):
+        self.p.rect(self.ox + x, self.oy + y, w, h, c, a)
+
+    def frame(self, x, y, w, h, c=BLUE, a=.8, lw=1.6):
+        self.p.poly([(self.ox + x + i * w, self.oy + y + j * h) for i, j in ((0, 0), (1, 0), (1, 1), (0, 1))], c, a, lw, True)
+
+    def arc(self, x, y, r, a0=0, a1=360, c=CYAN, a=.6, w=1.8):
+        self.p.arc(self.ox + x, self.oy + y, r, a0, a1, c, a, w)
+
+    def dot(self, x, y, r, c, a=.95):
+        self.p.disc(self.ox + x, self.oy + y, r, c, a)
+
+    def poly(self, pts, c=CYAN, a=.9, w=1.8, closed=False):
+        self.p.poly([(self.ox + x, self.oy + y) for x, y in pts], c, a, w, closed)
+
+    def bar(self, x, y, w, h, v, c=CYAN):
+        self.r(x, y, w, h, BLUE, .45)
+        self.r(x, y, w * max(0.0, min(1.0, v)), h, c, .95)
+
+    def pair(self, x, y, k, v, c=WHITE, width=190, al="l", size=30):
+        """Small caption with its value underneath."""
+        self.t(x, y + 34, k, 19, DIM, .95, al)
+        self.fit(x, y, v, size, width, c, al)
+
+    def edge(self):
+        """Hairline between zones."""
+        self.l(self.w - 1, 26, self.w - 1, self.h - 30, BLUE, .75, 2)
+
+    # -- zones ---------------------------------------------------------------------
+    def _flight(self):
+        sim, ship, w = self.sim, self.sim.ship, self.sim.warp
+        self.edge()
+        self.t(44, 356, "WARP VELOCITY" if w.cruising else "VELOCITY", 20, DIM)
+        self.fit(44, 292, fmt_speed(w.speed if w.cruising else ship.speed), 62, 350, WHITE, "l")
+        thr = abs(ship.throttle)
+        self.t(44, 246, "THROTTLE", 19, DIM)
+        self.t(396, 246, f"{thr * 100:.0f} %", 22, WHITE, .95, "r")
+        self.bar(44, 226, 352, 9, thr, CYAN)
+        g = sim.gravity_status()
+        gc = WHITE if g["level"] == "info" else AMBER if g["level"] == "caution" else RED
+        self.pair(44, 142, "ALTITUDE", fmt_distance(max(sim.altitude, 0)) if ship.ref.is_massive else "--", width=176)
+        self.pair(240, 142, "GRAVITY", f"{g['g']:.3g} g", gc, 160)
+        self.pair(44, 48, "REFERENCE", ship.ref.name.upper())
+        self.pair(240, 48, "HULL", f"{ship.integrity * 100:.0f} %", GREEN if ship.integrity > .6 else RED, 160)
+
+    def _warp(self):
+        sim, w = self.sim, self.sim.warp
+        self.edge()
+        bad = sim.warp_inhibit_reason() if w.state == wd.IDLE else None
+        state = {wd.IDLE: "STANDBY", wd.ALIGN: "ALIGNING", wd.CHARGE: "CHARGING", wd.COUNTDOWN: "COUNTDOWN", wd.CRUISE: "CRUISE", wd.EXIT: "EXIT"}[w.state]
+        cx, cy, R = 185, 236, 118
+        c = RED if bad else CYAN if w.cruising or not w.active else AMBER
+        self.arc(cx, cy, R, 0, 360, BLUE, .65, 13)
+        lit = 1.0 if w.cruising else w.charge if w.active else 0.0
+        if lit > .005:
+            self.arc(cx, cy, R, 90, 90 - 360 * min(1, lit), c, .95, 13)
+        n = len(w.table) - 1
+        cur = w.effective_factor if w.cruising else (sim.trip_estimate(sim.nav.target)[1] if w.smart and sim.nav.target else w.factor)
+        for i in range(n + 1):                                    # factor scale around the inside
+            a = math.radians(225 - 270 * i / n)
+            on = i <= cur + .05
+            self.dot(cx + 92 * math.cos(a), cy + 92 * math.sin(a), 5 if on else 3.5, c if on else DIM)
+        self.t(cx, cy - 16, f"{cur:.1f}", 62, WHITE, .95, "c")
+        self.t(cx, cy - 48, "WARP", 19, DIM, .95, "c")
+        self.t(cx, 70, "INHIBITED" if bad else state, 25, c, .95, "c")
+        self.fit(cx, 36, bad.upper() if bad else ("SMART CRUISE" if w.smart else "MANUAL FACTOR"), 19, 320, DIM, "c")
+
+    def _nav(self):
+        sim, ship = self.sim, self.sim.ship
+        self.edge()
+        cx, cy, R = 224, 204, 182
+        for i in range(3):
+            self.arc(cx, cy, R * (i + 1) / 3, 0, 360, CYAN, .26 + .20 * (i == 2), 2)
+        for k in range(24):
+            a = math.radians(k * 15)
+            q = R - (14 if k % 6 == 0 else 6)
+            self.l(cx + q * math.sin(a), cy + q * math.cos(a), cx + R * math.sin(a), cy + R * math.cos(a), CYAN, .6, 2)
+        r_, f_, u_ = ship.axes
+        for b in sim.system.selectable:
+            v = sim.states[b][0] - sim.ship_pos
+            d = op.norm(v)
+            px, py = float(v @ r_), float(v @ f_)
+            h = math.hypot(px, py) + 1e-9
+            k = R * max(.08, min(1.0, (math.log10(max(d, 100)) - 1) / 9)) / h * min(1, h / d + .15)
+            x, y = cx + px * k, cy + py * k
+            on = b is sim.nav.target
+            z = max(-24, min(24, 28 * float(v @ u_) / d))
+            self.l(x, y, x, y + z, AMBER if on else CYAN, .5, 1.6)                  # height above the ship's plane
+            c = AMBER if on else (1, .86, .55) if b.kind == "star" else WHITE if b.is_massive else DIM
+            self.dot(x, y + z, 7 if b.kind in ("star", "black_hole") else 5.5 if b.kind == "planet" else 3.5, c)
+            if on:
+                self.arc(x, y + z, 14, 0, 360, AMBER, .95, 2.6)
+            if on or b is ship.ref:
+                self.t(x + 19, y + z - 7, b.name.upper(), 19, c)
+        self.poly([(cx, cy + 15), (cx - 10, cy - 11), (cx, cy - 5), (cx + 10, cy - 11)], CYAN, 1, 2.8, True)
+
+    def _target(self):
+        i = self.sim.nav.target_info()
+        self.edge()
+        self.t(40, 356, "DESTINATION", 20, DIM)
+        if not i:
+            self.t(40, 306, "NONE", 44, WHITE)
+            for j, s in enumerate(("T     under the reticle", "TAB   next in line", "M     map", "/      search")):
+                self.t(40, 238 - 42 * j, s, 23, DIM)
+            return
+        self.fit(40, 304, i["name"].upper(), 46, 345, AMBER, "l")
+        rows = [("RANGE", fmt_distance(i["distance"])), ("ARRIVAL", fmt_time(i["eta"]))] + i["rows"][:3]
+        for j, (k, v) in enumerate(rows):
+            y = 246 - 48 * j
+            self.t(40, y, k, 20, DIM)
+            self.fit(384, y, v, 25, 225)
+            self.l(40, y - 14, 384, y - 14, BLUE, .5, 1.6)
+
+    def _orbit(self):
+        sim, ship = self.sim, self.sim.ship
+        ref = ship.ref
+        cx, cy = 180, 256
+        if not ref.is_massive or sim.warp.cruising:
+            self.arc(cx, cy, 100, 0, 360, BLUE, .7, 2)
+            self.t(cx, cy - 8, "IN TRANSIT" if sim.warp.cruising else "NO ORBIT", 20, DIM, .95, "c")
+            return
+        r, v = ship.pos, ship.vel
+        rn = op.norm(r)
+        a, e, pe, ap = op.orbit_elements(r, v, ref.mu)
+        closed = e < .98 and math.isfinite(ap) and pe > 0
+        k = 122 / max(rn, ap if closed else 0, ref.radius * 1.3)
+        R = max(4, ref.radius * k)
+        self.dot(cx, cy, R, BLUE, .55)
+        self.arc(cx, cy, R, 0, 360, CYAN, .8, 2.2)
+        x_ = r / rn                                                # plot plane: radial direction and motion
+        h = np.cross(r, v)
+        y_ = op.unit(np.cross(h, x_)) if op.norm(h) > 1e-9 else op.unit(np.cross([.1, .2, 1.0], x_))
+        if closed and pe > ref.radius * .02:
+            ev = np.cross(v, h) / ref.mu - x_
+            w = math.atan2(float(ev @ y_), float(ev @ x_)) if e > 1e-5 else 0.0
+            pr = a * (1 - e * e)
+            self.poly([(cx + k * pr / (1 + e * math.cos(t - w)) * math.cos(t), cy + k * pr / (1 + e * math.cos(t - w)) * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 49)], GREEN, .9, 2.8)
+        self.dot(cx + rn * k, cy, 8, AMBER)
+        stable = closed and pe > ref.radius
+        state = "STABLE ORBIT" if stable else "INSERTING" if sim.autopilot.mode == "ORBIT" else "HOLDING" if ship.speed < .05 else "OPEN PATH" if not closed else "DESCENDING"
+        self.t(cx, 86, state, 25, GREEN if stable else AMBER, .95, "c")
+        self.fit(cx, 44, f"{fmt_distance(pe - ref.radius)}  x  {fmt_distance(ap - ref.radius)}" if stable else ref.name.upper(), 21, 330, DIM, "c")
+
+    def _touch(self):
+        """Touch keys along the lower edge: name, keyboard key and present state."""
+        sim, w = self.sim, self.sim.warp
+        keys = [("AUTOPILOT", "P", sim.autopilot.engaged, GREEN), ("WARP", "J", w.active, AMBER), ("SMART CRUISE", "K", w.smart, CYAN), ("ORBIT", "O", sim.ship.coasting, GREEN),
+                ("ASSIST", "G", sim.flight.assisted, CYAN), ("SCAN", "V", bool(sim.scan), AMBER), ("MAP", "M", False, CYAN), (f"TIME x{sim.time_scale:,}", ",  .", sim.time_scale > 1, AMBER)]
+        g = (self.w - 60) / len(keys)
+        for i, (n, k, on, c) in enumerate(keys):
+            x = 30 + g * i
+            self.r(x + 5, 18, g - 10, 50, c if on else BLUE, .26 if on else .30)
+            self.r(x + 5, 18, g - 10, 3, c if on else BLUE, .95)
+            self.t(x + 22, 36, n, 21, WHITE if on else DIM)
+            self.t(x + g - 22, 36, k, 21, c if on else DIM, .95, "r")
