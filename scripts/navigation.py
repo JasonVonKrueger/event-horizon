@@ -30,6 +30,8 @@ class Navigation:
     def relative_velocity(self, obj):
         if hasattr(obj, "pos_ly"):
             return np.zeros(3)
+        if hasattr(obj, "ship"):                    # another craft
+            return self.sim.ship.vel - obj.ship.vel
         ref = obj.ref if isinstance(obj, Waypoint) else obj
         return self.sim.ship_vel - self.sim.states[ref][1]
 
@@ -45,7 +47,9 @@ class Navigation:
         near = list(self.sim.system.selectable)
         if self.sim.deep_space:
             near = near[:1]
-        return sorted(near, key=self.distance) + sorted(far, key=self.distance)
+        e = self.sim.exp
+        crafts = [m for m in e.marks.values() if m.ship is not self.sim.ship] if e else []
+        return crafts + sorted(near, key=self.distance) + sorted(far, key=self.distance)
 
     # -- selection -------------------------------------------------------------
     def select(self, obj):

@@ -14,7 +14,7 @@ from mathutils import Matrix
 import configuration as cfg
 import orbital_physics as op
 import warp_drive as wd
-from camera import COCKPIT, EYE
+from camera import COCKPIT
 from cockpit_screens import Screens
 from configuration import AU, C, LY, fmt_distance, fmt_speed, fmt_time
 
@@ -26,12 +26,17 @@ RED = (.96, .30, .24)
 LEVEL = {"info": WHITE, "caution": AMBER, "danger": RED, "discovery": CYAN}
 
 HELP = [("FLIGHT", ["W / S  thrust forward, reverse", "A / D  thrust left, right", "R / F  thrust up, down", "Q / E  roll", "Mouse  pitch and yaw",
-                    "Shift  boost      Space  brake", "G  assisted / Newtonian", "[ / ]  engine authority"]),
+                    "Shift  boost      Space  brake", "G  assisted / Newtonian", "[ / ]  engine authority", "L  lander, from orbit"]),
         ("NAVIGATION", ["T  target under reticle", "Tab  cycle targets", "M  navigation map", "/  search by name", "P  autopilot to target", "O  enter orbit",
                         "X  match velocity / approach", "Backspace  previous location", "V  scan target"]),
         ("WARP", ["J  engage, cancel or emergency stop", "+ / -  warp factor preset", "K  smart cruise on / off", "No target: warp along the nose"]),
         ("SYSTEM", ["C  camera: cockpit, chase, free", "Right mouse or Alt  look around", "Wheel  chase distance", "H  hide interface", ", / .  time acceleration",
                     "F5  save    F9  load", "F12  screenshot", "Esc  pause and settings"])]
+
+SURFACE_HELP = [("LANDER", ["P  automatic landing", "O  return to the Meridian and dock", "R / F  up, down", "W A S D  move over the ground", "Mouse  turn and tilt", "Shift  faster     Space  hold",
+                            "G  assisted / Newtonian", "L  dock when beside the Meridian"]),
+                ("ROVER", ["L  bring out, or board the lander", "W / S  drive, reverse", "A / D  steer", "Shift  fast     Space  brake", "Mouse  look around", "N  lamps"]),
+                ("NAVIGATION", ["Tab  cycle targets", "T  target under reticle", "V  scan target", "M  navigation map", "/  search by name"]), HELP[3]]
 
 
 class Painter:
@@ -134,9 +139,12 @@ class Painter:
 class CockpitMask:
     """Tells whether solid cockpit lies in a given direction from the pilot's eye."""
 
-    def __init__(self):
-        with np.load(os.path.join(cfg.ROOT, "assets", "spacecraft", "cockpit.npz")) as z:
-            t = z["pos"].astype(np.float64).reshape(-1, 3, 3) - EYE
+    FILES = {"": "spacecraft/cockpit.npz", "lander": "landing/cabin.npz", "rover": "landing/rover.npz"}
+
+    def __init__(self, ship):
+        self.craft = ship.craft
+        with np.load(os.path.join(cfg.ROOT, "assets", self.FILES[ship.craft])) as z:
+            t = z["pos"].astype(np.float64).reshape(-1, 3, 3) - ship.EYE
         # Leave out screws and keys: only faces that cover a visible angle (about 0.6 degrees) matter here.
         c = t.mean(1)
         size = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) / (c ** 2).sum(1)
@@ -195,8 +203,8 @@ class Hud:
         """True when screen point (x, y) shows solid cockpit instead of the view outside."""
         if not self.occluded:
             return False
-        if self.mask is None:
-            self.mask = CockpitMask()
+        if self.mask is None or self.mask.craft != self.sim.ship.craft:
+            self.mask = CockpitMask(self.sim.ship)
         c, ty = self.cam, math.tan(self.cam["fov"] / 2)
         d = c["f"] + c["r"] * ((2 * x / self.w - 1) * ty * self.w / self.h) + c["u"] * ((2 * y / self.h - 1) * ty)
         return self.mask.solid(op.quat_matrix(self.sim.ship.q).T @ d)
@@ -235,7 +243,7 @@ class Hud:
                     self._flight_panel()
                 self._status_panel()
                 self._target_panel()
-                self._warp_panel(ahead)
+                self._warp_panel(ahead) if not sim.exp else self._surface_panel(ahead)
                 self._compass()
             self._messages()
             if self.visible:
@@ -251,6 +259,8 @@ class Hud:
     # -- elements ---------------------------------------------------------------------
     def _reticle(self):
         p, s, sim = self.p, self.s, self.sim
+        if sim.ship.craft == "rover":
+            return
         x, y, front = self.project(sim.ship.forward * 1e6)
         if not front:
             return
@@ -260,8 +270,9 @@ class Hud:
             c, q = math.cos(math.radians(a)), math.sin(math.radians(a))
             p.line(x + c * r * 1.25, y + q * r * 1.25, x + c * r * 1.75, y + q * r * 1.75, WHITE, .6, 1.2)
         p.disc(x, y, 1.4 * s, WHITE, .9)
-        if sim.ship.speed > 1e-3 and not sim.warp.cruising:       # flight-path marker
-            vx, vy, f = self.project(op.unit(sim.ship.vel) * 1e6)
+        vel = sim.exp.velocity() if sim.exp else sim.ship.vel
+        if op.norm(vel) > 1e-3 and not sim.warp.cruising:         # flight-path marker
+            vx, vy, f = self.project(op.unit(vel) * 1e6)
             if f and abs(vx - self.w / 2) < self.w * .48 and abs(vy - self.h / 2) < self.h * .46:
                 p.arc(vx, vy, 7 * s, 0, 360, CYAN, .85, 1.3)
                 for dx, dy in ((1, 0), (-1, 0), (0, 1)):
@@ -309,9 +320,10 @@ class Hud:
         p.rect(x - 16 * s, y - 14 * s, 254 * s, 164 * s, (.004, .008, .010), .50)
         ship, w = sim.ship, sim.warp
         cruising = w.cruising
-        v = w.speed if cruising else ship.speed
-        p.text(x + 26 * s, y + 92 * s, fmt_speed(v), 30, WHITE)
-        p.text(x + 26 * s, y + 128 * s, "EFFECTIVE WARP VELOCITY" if cruising else f"VELOCITY  /  {ship.ref.name.upper()}", 10, CYAN, .9)
+        e = sim.exp
+        v = w.speed if cruising else e.speed if e else ship.speed
+        p.text(x + 26 * s, y + 92 * s, f"{v * 3600:.0f} km/h" if e and e.driving else fmt_speed(v), 30, WHITE)
+        p.text(x + 26 * s, y + 128 * s, "EFFECTIVE WARP VELOCITY" if cruising else "GROUND SPEED" if e and e.low else f"VELOCITY  /  {ship.ref.name.upper()}", 10, CYAN, .9)
         h = 128 * s                                                    # throttle bar, centre-zero
         p.line(x, y, x, y + h, WHITE, .35, 1)
         for i in range(9):
@@ -322,7 +334,7 @@ class Hud:
         p.rect(x + 3 * s, min(mid, mid + t * h * .5), 6 * s, abs(t) * h * .5, AMBER if ship.boosting else CYAN, .85)
         p.line(x, mid, x + 13 * s, mid, WHITE, .7, 1)
         rows = [("THROTTLE", f"{t * 100:.0f} %" + ("  BOOST" if ship.boosting else "")),
-                ("ENGINES", "WARP FIELD" if cruising else "COASTING" if ship.coasting else "HOLD" if abs(t) < .02 else "ACTIVE"),
+                ("MOTORS" if e and e.driving else "ENGINES", "PARKED" if e and ship.fixed else "WARP FIELD" if cruising else "COASTING" if ship.coasting else "HOLD" if abs(t) < .02 else "ACTIVE"),
                 ("HULL", f"{ship.integrity * 100:.0f} %")]
         for i, (k, val) in enumerate(rows):
             bad = k == "HULL" and ship.integrity < .6
@@ -332,12 +344,23 @@ class Hud:
         """Upper left: modes, reference body, gravity."""
         sim, p, s = self.sim, self.p, self.s
         x, y = 48 * s, self.h - 58 * s
-        self._panel_title(x, y, f"{sim.system.name}  SYSTEM" if not sim.deep_space else "INTERSTELLAR SPACE")
         ap = sim.autopilot
         rows = [("FLIGHT", "ASSISTED" if sim.flight.assisted else "NEWTONIAN", WHITE if sim.flight.assisted else AMBER),
-                ("AUTOPILOT", {None: "OFF", "GOTO": "EN ROUTE", "ORBIT": "ORBIT INSERTION", "MATCH": "MATCHING"}[ap.mode], CYAN if ap.mode else DIM)]
+                ("AUTOPILOT", {None: "OFF", "GOTO": "EN ROUTE", "ORBIT": "ORBIT INSERTION", "MATCH": "MATCHING", "LAND": "LANDING", "RETURN": "TO MERIDIAN"}[ap.mode], CYAN if ap.mode else DIM)]
         ref = sim.ship.ref
-        if ref.is_massive and not sim.deep_space:
+        e = sim.exp
+        if e:
+            rows.insert(0, ("CRAFT", sim.ship.NAME + ("  ROVER" if e.driving else "  LANDER"), CYAN))
+            if e.driving:
+                rows[1:] = [("LANDER", fmt_distance(e.to_lander / 1000), WHITE), ("DRIVEN", f"{sim.ship.odometer / 1000:.2f} km", WHITE)]
+            else:
+                rows.append(("ALTITUDE", fmt_distance(sim.altitude), WHITE))
+                if e.low and not e.landed:
+                    rows += [("VERTICAL", f"{e.climb:+.1f} m/s", AMBER if e.climb < -max(4.0, .3 * e.agl) else WHITE), ("SIDEWAYS", f"{e.drift:.1f} m/s", WHITE)]
+            if e.agl < 2000:
+                a = e.incline
+                rows.append(("SLOPE", f"{a:.0f} deg", WHITE if a < 14 else AMBER))
+        elif ref.is_massive and not sim.deep_space:
             rows.append(("ALTITUDE" if ref.kind != "black_hole" else "RANGE", fmt_distance(sim.altitude), WHITE))
             if sim.ship.coasting and not sim.warp.active:
                 a, e, pe, ap_ = op.orbit_elements(sim.ship.pos, sim.ship.vel, ref.mu)
@@ -347,6 +370,10 @@ class Hud:
             rows.append(("TIME", f"x {sim.time_scale:,}", AMBER))
         if sim.flight.assisted is False and sim.ship.accel_scale != 1:
             rows.append(("AUTHORITY", f"x {sim.ship.accel_scale:g}", WHITE))
+        if e:                                           # the frames of these craft are pale
+            b = (84 + 21 * len(rows)) * s
+            p.rect(x - 16 * s, y - b, 262 * s, b + 24 * s, (.004, .008, .010), .55)
+        self._panel_title(x, y, f"{sim.system.name}  SYSTEM" if not sim.deep_space else "INTERSTELLAR SPACE")
         for i, (k, v, c) in enumerate(rows):
             self._row(x, y - (28 + 21 * i) * s, k, v, 230, c)
         g = sim.gravity_status()
@@ -366,6 +393,8 @@ class Hud:
         sim, p, s = self.sim, self.p, self.s
         x, y = self.w - (48 + 262) * s, self.h - 58 * s
         info = sim.nav.target_info()
+        if sim.exp:
+            p.rect(x - 16 * s, y - (54 + 21 * (3 + len(info["rows"])) if info else 44) * s, 294 * s, (78 + 21 * (3 + len(info["rows"])) if info else 68) * s, (.004, .008, .010), .55)
         self._panel_title(x, y, "TARGET", 262)
         if not info:
             p.text(x, y - 28 * s, "NO TARGET      T  /  TAB  /  M", 11, DIM, .8)
@@ -390,6 +419,14 @@ class Hud:
             p.text(x, yy - 6 * s, "SCANNING", 10.5, CYAN)
             p.rect(x + 80 * s, yy - 3 * s, 182 * s, 2 * s, WHITE, .2)
             p.rect(x + 80 * s, yy - 3 * s, 182 * s * min(1, sim.scan[1]), 2 * s, CYAN, .9)
+
+    def _surface_panel(self, brief):
+        """Bottom centre in the lander and rover: what the keys do now."""
+        p, s, t = self.p, self.s, self.sim.exp.hint()
+        if t and not brief:
+            w = p.width(t, 11.5) / 2 + 20 * s
+            p.rect(self.w / 2 - w, 36 * s, 2 * w, 30 * s, (.004, .008, .010), .6)
+            p.text(self.w / 2, 46 * s, t, 11.5, CYAN, .95, "c")
 
     def _countdown(self):
         """Ring and seconds in the middle of the view while the drive charges."""
@@ -432,23 +469,25 @@ class Hud:
             p.text(cx, y + 50 * s, f"ARRIVAL  {fmt_time(w.time_to_go())}      {fmt_distance(w.remaining())}", 13, WHITE, .95, "c")
 
     def _compass(self):
-        """Top centre heading tape in ecliptic longitude."""
+        """Top centre heading tape: ecliptic longitude in space, degrees from north near the ground."""
         p, s, sim = self.p, self.s, self.sim
         f = sim.ship.forward
-        head = math.degrees(math.atan2(f[1], f[0])) % 360
+        ground = sim.exp is not None and sim.exp.low
+        head = sim.exp.heading if ground else math.degrees(math.atan2(f[1], f[0])) % 360
+        nose = float(f @ op.unit(sim.ship.pos)) if ground else f[2]
         cx, y, L = self.w / 2, self.h - 44 * s, 300 * s
         p.line(cx - L / 2, y, cx + L / 2, y, WHITE, .35, 1)
         for d in range(-30, 31, 5):
             a = round(head / 5) * 5 + d
-            off = (head - a) / 60 * L                      # +longitude lies to port
+            off = (head - a) / 60 * L * (-1 if ground else 1)      # +longitude lies to port, east to starboard
             if abs(off) > L / 2:
                 continue
             k = 1 - abs(off) / (L / 2)
             p.line(cx + off, y, cx + off, y - (8 if a % 10 == 0 else 4) * s, WHITE, .7 * k, 1)
             if a % 10 == 0:
-                p.text(cx + off, y - 22 * s, f"{a % 360:03d}", 9.5, WHITE, .8 * k, "c")
+                p.text(cx + off, y - 22 * s, {0: "N", 90: "E", 180: "S", 270: "W"}.get(a % 360, f"{a % 360:03d}") if ground else f"{a % 360:03d}", 9.5, WHITE, .8 * k, "c")
         p.poly([(cx - 4 * s, y + 9 * s), (cx + 4 * s, y + 9 * s), (cx, y + 2 * s)], CYAN, .9, 1.2, True)
-        p.text(cx, y + 15 * s, f"{math.degrees(math.asin(max(-1, min(1, f[2])))):+.0f}", 9.5, CYAN, .85, "c")
+        p.text(cx, y + 15 * s, f"{math.degrees(math.asin(max(-1, min(1, nose)))):+.0f}", 9.5, CYAN, .85, "c")
 
     def _labels(self):
         """Faint names for bodies in view."""
@@ -564,6 +603,12 @@ class Hud:
         if sim.proximity:
             n, t, d = sim.proximity
             rows.append((f"COLLISION  {n.upper()}  {t:.0f} s", RED if t < 8 else AMBER))
+        e = sim.exp
+        if e and not e.driving and not e.landed and not sim.autopilot.mode and e.agl < 3000:
+            if e.climb < -max(5.0, .22 * e.agl):
+                rows.append(("SINK RATE", RED))
+            elif e.agl < 150 and e.incline > 16:
+                rows.append(("STEEP GROUND", AMBER))
         g = sim.gravity_status()
         if self.noise > .15:
             rows.append(("NAVIGATION INTERFERENCE", AMBER))
@@ -756,7 +801,7 @@ class Hud:
         x, y = (self.w - w) / 2, (self.h - h) / 2
         p.rect(x, y, w, h, (.006, .012, .015), .92)
         p.line(x, y + h, x + w, y + h, CYAN, .8, 1.4)
-        for i, (t, rows) in enumerate(HELP):
+        for i, (t, rows) in enumerate(SURFACE_HELP if self.sim.exp else HELP):
             cx = x + (28 + 304 * i) * s
             p.text(cx, y + h - 38 * s, t, 12.5, CYAN)
             for j, r in enumerate(rows):

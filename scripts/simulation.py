@@ -16,6 +16,8 @@ from flight_controls import ControlState, FlightController, limit_velocity
 from navigation import Navigation, Waypoint
 from autopilot import Autopilot
 from optimization import RockField
+from expedition import Expedition
+from terrain import Terrain
 
 TIME_SCALES = [1, 10, 100, 1000, 10000, 100000, 1000000]
 SAFETY_TEXT = {"warp": "WARP INHIBITED"}
@@ -42,6 +44,8 @@ class Simulation:
         self.shake = 0.0
         self.face = None                # body to turn toward after an arrival
         self.system = None
+        self.exp = None                 # Expedition while the lander is away from the Meridian
+        self.threaded = True            # build terrain on a worker thread
         self.rocks = RockField(self.settings)
         self._load_system("helios")
         self.nav = Navigation(self)
@@ -55,10 +59,11 @@ class Simulation:
         earth, moon = self.system.by_name["Aurelia"], self.system.by_name["Selene"]
         pe, pm, ps = (self.states[b][0] for b in (earth, moon, self.system.root))
         to_moon, to_sun = op.unit(pm - pe), op.unit(ps - pe)
-        up = op.unit(np.cross(to_moon, to_sun))
+        up = op.unit(op.cross(to_moon, to_sun))
         if up[2] < 0:
             up = -up
-        side = op.unit(np.cross(to_moon, up))
+        side = op.unit(op.cross(to_moon, up))
+        self._end_expedition()
         ship = self.ship
         ship.__init__()
         ship.ref = earth
@@ -75,6 +80,11 @@ class Simulation:
         self.system = self.universe.load(key)
         self.states = self.system.positions(self.t)
         self.rocks.clear()
+
+    def _end_expedition(self):
+        if self.exp:
+            self.exp.terrain.close()
+            self.ship, self.exp = self.exp.mother, None
 
     # -- convenient state -----------------------------------------------------------
     @property
@@ -100,6 +110,8 @@ class Simulation:
     @property
     def altitude(self):
         """Distance to the surface of the reference body (or to the centre of small anchors)."""
+        if self.exp:
+            return max(self.exp.agl, 0.0) / 1000
         ref = self.ship.ref
         r = op.norm(self.ship.pos)
         if ref.kind == "barycenter":
@@ -165,7 +177,7 @@ class Simulation:
                 # Swing the arrival point toward a three-quarter-lit view.
                 side = sun - away * c
                 if op.norm(side) < 1e-3:
-                    side = np.cross(sun, [0, 0, 1.0])
+                    side = op.cross(sun, [0, 0, 1.0])
                 away = op.unit(sun * .55 + op.unit(side - sun * float(side @ sun) + away * .6) * .83)
         if target.kind == "belt" and target.d.get("rocks", {}).get("flat"):
             n = target.parent.spin_axis()
@@ -187,6 +199,8 @@ class Simulation:
 
     def trip_needed(self, t):
         d = self.nav.distance(t)
+        if self.exp:
+            return False
         if hasattr(t, "pos_ly"):
             return True
         if t.kind == "waypoint":
@@ -222,6 +236,8 @@ class Simulation:
             return "SHIP DISABLED"
         if ref.is_massive and r < ref.exclusion_radius:
             return f"INSIDE {ref.name.upper()} GRAVITY WELL"
+        if self.exp:
+            return "DRIVE IS ABOARD MERIDIAN"
         if self.time_index:
             return "TIME ACCELERATION ACTIVE"
         return None
@@ -262,7 +278,7 @@ class Simulation:
             p = st[body][0]
             back = op.unit(start - (t.pos_ly - self.system.pos_ly) * LY)
             sun = op.unit(st[star][0] - p) if star is not body else back
-            side = op.unit(np.cross(sun, [.1, .2, 1.0]))
+            side = op.unit(op.cross(sun, [.1, .2, 1.0]))
             local = p + op.unit(sun * .5 + side * .75 + np.array([0, 0, .28])) * body.radius * arr["distance_radii"]
             w.arrive_local, w.arrive_body = local, body
             end = (t.pos_ly - self.system.pos_ly) * LY + local
@@ -455,7 +471,13 @@ class Simulation:
         s, w = self.ship, self.warp
         if self.destroyed:
             return False
-        if name == "warp":
+        if self.exp and self.exp.command(name):
+            return True
+        if name == "lander":
+            self.launch_lander()
+        elif name == "lamps":
+            return False
+        elif name == "warp":
             self.cancel_warp() if w.active else self.engage_warp()
         elif name == "warp_up" or name == "warp_down":
             w.change_factor(1 if name == "warp_up" else -1)
@@ -508,6 +530,25 @@ class Simulation:
         else:
             return False
         return True
+
+    def launch_lander(self):
+        """Leave the Meridian in the lander HALCYON."""
+        b = self.ship.ref
+        if self.warp.active:
+            self.notify("LANDER: NOT DURING WARP", "caution")
+        elif not Terrain.landable(b):
+            self.notify("LANDER: NO SOLID SURFACE HERE" if b.is_massive else "LANDER: NO PLANET OR MOON IN RANGE", "caution")
+        elif not self.ship.coasting and self.ship.speed > .05 or self.altitude > 12 * b.radius:
+            self.notify(f"LANDER: ENTER ORBIT OF {b.name.upper()} FIRST  (O)", "caution")
+        else:
+            self.set_time_index(0) if self.time_index else None
+            self.autopilot.cancel()
+            self.face = None
+            self.save_checkpoint()
+            self.exp = Expedition(self, self.threaded)
+            self.exp.launch()
+            return True
+        return False
 
     def set_time_index(self, i):
         i = max(0, min(len(TIME_SCALES) - 1, i))
@@ -567,6 +608,9 @@ class Simulation:
         self.time_index = 0
 
     def _recover(self):
+        if self.exp:
+            self.exp.abort()
+            return
         key, ref, pos, vel, q, coast = self.checkpoint
         if self.system.key != key:
             self._load_system(key)
@@ -580,6 +624,8 @@ class Simulation:
 
     def on_orbit(self, body, r):
         self.notify(f"STABLE ORBIT: {body.name.upper()}  ALT {fmt_distance(r - body.radius)}")
+        if Terrain.landable(body):
+            self.notify("L  LAUNCHES THE LANDER")
         self.discover(body)
         self.save_checkpoint()
 
@@ -598,6 +644,9 @@ class Simulation:
                 self._recover()
             return
         ctl = self.controls
+        if self.exp:
+            self._expedition(real_dt)
+            return
         if self.autopilot.engaged and (ctl.has_flight_input() or max(map(abs, ctl.mouse)) > .35):
             self.autopilot.cancel("PILOT OVERRIDE: AUTOPILOT OFF")
             if self.warp.active and not self.warp.cruising:
@@ -623,6 +672,20 @@ class Simulation:
                 self.ship.set_ref(new, self.states)
         self.rocks.update(self)
         self._collisions(real_dt)
+
+    def _expedition(self, real_dt):
+        """update() while the lander or rover is in use."""
+        if self.time_index and self.controls.has_flight_input():
+            self.set_time_index(0)
+        h = self.settings["fixed_timestep"]
+        self.accum += real_dt
+        n = int(self.accum / h)
+        self.accum -= n * h
+        self.t += n * h * self.time_scale
+        self.states = self.system.positions(self.t)
+        self.proximity = None
+        self.exp.advance(n, h)
+        self._scan_step(real_dt)
 
     def _coast(self, dt):
         """Time-accelerated motion: exact two-body propagation, or station keeping when hovering."""
@@ -654,7 +717,7 @@ class Simulation:
         a = None
         if ap.mode == "ORBIT":
             a = ap.orbit_guidance(grav, h)
-            look = op.unit(np.cross(ap.orbit_axis, s.pos)) if ap.mode else s.forward
+            look = op.unit(op.cross(ap.orbit_axis, s.pos)) if ap.mode else s.forward
             # Nose prograde, pitched down so the limb sits just above the middle of the canopy.
             dip = math.acos(min(1.0, s.ref.radius / op.norm(s.pos))) + math.radians(5)
             s.turn_toward(look * math.cos(dip) - op.unit(s.pos) * math.sin(dip), h, .5, up=op.unit(s.pos))

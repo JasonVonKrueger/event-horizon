@@ -130,6 +130,8 @@ HUD_SHOTS = {
     "h_stars": lambda: (_tgt("Nyx"), setattr(HUD, "map", "STARS")),
     "h_pause": lambda: setattr(HUD, "paused", True),
     "h_help": lambda: setattr(HUD, "show_help", True),
+    **{k: lambda: None for k in ("i_moon", "i_moon_seat", "i_rover", "i_rover_seat", "i_20km", "i_600m", "r_night_seat")},
+    "i_help": lambda: setattr(HUD, "show_help", True),
 }
 
 
@@ -242,3 +244,106 @@ def near(name, d, system):
     m = op.quat_matrix(op.quat_look(-v, [0, 0, 1]))
     pos = sim.states[b][0] + sim.ship.pos
     return dict(pos=pos, off=np.zeros(3), r=m[:, 0], u=m[:, 2], f=m[:, 1], fov=math.radians(45), mode="NONE", ly=sim.system.pos_ly + pos / rn.LY), False
+
+
+def landing(name, system="helios", what="chase", drive=0.0, lamps=False, az=.6, el=.18, dist=None, agl=None, yaw=0.0, pitch=None, night=False):
+    """Run a real landing without a window, then look at it. what: chase, cabin, rover, seat, descent."""
+    from camera import CameraRig
+    sim.threaded = False
+    key = (system, name)
+    if landing.at != key or sim.exp is None:
+        sim._end_expedition()
+        if sim.system.key != system:
+            sim._load_system(system)
+        b = sim.system.by_name[name]
+        r = b.safe_distance
+        d = op.unit([.5, .8, .33])
+        sim.ship.ref, sim.ship.pos = b, d * r
+        sim.ship.vel = op.unit(np.cross([0, 0, 1.0], d)) * op.circular_velocity(b.mu, r)
+        sim.ship.coasting = True
+        sim.nav.refresh_markers(True)
+        sim.command("lander")
+        sim.command("autopilot")
+        landing.at = key
+    e = sim.exp
+    if not agl and not e.landed and not e.driving:              # skip the way down: start 40 m above the chosen site
+        T, L = e.terrain, e.lander
+        L.p = e.site * (T.R + 9000)
+        e._ground(True)
+        L.p = e.site * (T.R + T.height(*T.to_xy(e.site)) + 40)
+        e._ground(True)
+        L.v[:] = 0
+        spot = T.flat_spot(*T.to_xy(e.site))
+        e.site, e.fine_site = np.array(T.direction(*spot)), True
+    stop = (lambda: e.agl < agl) if agl else (lambda: e.landed)
+    for _ in range(60 * 200):
+        if stop() or sim.destroyed or e.driving:
+            break
+        sim.update(1 / 60)
+    if drive and not e.driving:
+        sim.command("lander")
+        sim.controls.held.add("forward")
+        for i in range(int(drive * 60)):
+            sim.controls.held.discard("right")
+            if i % 200 > 120:
+                sim.controls.held.add("right")
+            sim.update(1 / 60)
+        sim.controls.clear()
+    if night:
+        while float(e.sun() @ op.unit(e.craft.p)) > -.25:
+            sim.t += e.body.period / 40 if e.body.d.get("tidally_locked") else e.body.rotation_period / 40
+            sim.states = sim.system.positions(sim.t)
+        for _ in range(8):
+            sim.update(1 / 60)
+        landing.at = None
+    e.lamps = lamps
+    rig = landing.rig = CameraRig(68)
+    rig.board(sim.ship)
+    rig.mode = "COCKPIT" if what == "seat" else "CHASE"
+    rig.orbit = [az, el]
+    rig.yaw = yaw
+    if pitch is not None:
+        rig.pitch = pitch
+    if dist:
+        rig.dist = dist
+    for _ in range(3):
+        rig.update(sim.ship, .5)
+        rig.yaw, rig.pitch = yaw, pitch if pitch is not None else rig.pitch
+    R.sky = None if system != "helios" else R.sky
+    HUD.screens.full = True
+    if what == "seat":
+        HUD.draw_mfd(R)
+    return rn.camera_dict(sim, rig), True
+
+
+landing.at = None
+SHOTS.update({
+    "l_moon": lambda: landing("Selene"),
+    "l_moon_seat": lambda: landing("Selene", what="seat"),
+    "r_moon": lambda: landing("Selene", drive=9, el=.25),
+    "r_moon_seat": lambda: landing("Selene", what="seat", drive=9),
+    "r_moon_wide": lambda: landing("Selene", drive=9, az=2.4, el=.12, dist=30),
+    "d_moon_200km": lambda: landing("Selene", what="seat", agl=2.0e5, pitch=-.2),
+    "d_moon_20km": lambda: landing("Selene", what="seat", agl=2.0e4, pitch=-.2),
+    "d_moon_600m": lambda: landing("Selene", what="seat", agl=600, pitch=-.3),
+    "d_moon_12m": lambda: landing("Selene", agl=12, dist=30),
+    "l_earth": lambda: landing("Aurelia"),
+    "r_earth": lambda: landing("Aurelia", drive=9, el=.2),
+    "r_earth_seat": lambda: landing("Aurelia", what="seat", drive=9),
+    "d_earth_20km": lambda: landing("Aurelia", what="seat", agl=2.0e4, pitch=-.2),
+    "l_mars": lambda: landing("Rhodan"),
+    "r_mars": lambda: landing("Rhodan", drive=9, el=.2),
+    "r_mars_seat": lambda: landing("Rhodan", what="seat", drive=9),
+    "l_ice": lambda: landing("Ysolde"),
+    "r_ignis": lambda: landing("Ignis", "nyx", drive=7, el=.2),
+    "r_thole": lambda: landing("Thole", drive=7, el=.2),
+    "i_20km": lambda: landing("Selene", what="seat", agl=2.0e4, pitch=0),        # with the interface
+    "i_600m": lambda: landing("Selene", what="seat", agl=600, pitch=0),
+    "i_moon": lambda: landing("Selene"),
+    "i_moon_seat": lambda: landing("Selene", what="seat", pitch=0),
+    "i_rover": lambda: landing("Selene", drive=9, el=.25),
+    "i_rover_seat": lambda: landing("Selene", what="seat", drive=9),
+    "i_help": lambda: landing("Selene", drive=9, el=.25),
+    "r_night": lambda: landing("Selene", what="chase", drive=6, lamps=True, el=.3, night=True),
+    "r_night_seat": lambda: landing("Selene", what="seat", drive=6, lamps=True, night=True),
+})

@@ -4,13 +4,14 @@ import os
 import time
 import numpy as np
 from configuration import SAVES
+from expedition import Expedition
 from navigation import Waypoint
 
 VERSION = 1
 
 
 def state_dict(sim):
-    s, w, nav = sim.ship, sim.warp, sim.nav
+    s, w, nav = sim.exp.mother if sim.exp else sim.ship, sim.warp, sim.nav
     if w.active:
         raise RuntimeError("Cannot save during a warp sequence")
     t = nav.target
@@ -21,8 +22,9 @@ def state_dict(sim):
                  "omega": s.omega.tolist(), "coasting": s.coasting, "integrity": s.integrity, "accel_scale": s.accel_scale},
         "flight": {"assisted": sim.flight.assisted},
         "warp": {"factor": w.factor, "smart": w.smart},
-        "target": None if t is None else ({"waypoint": [t.ref.name, t.offset.tolist(), t.name]} if isinstance(t, Waypoint)
+        "target": None if t is None else ({"waypoint": [t.ref.name, t.offset.tolist(), t.name]} if type(t) is Waypoint
                                           else {"key": getattr(t, "key", None), "name": t.name}),
+        "expedition": sim.exp.state() if sim.exp else None,
         "history": nav.history, "discoveries": sim.discoveries,
     }
 
@@ -47,6 +49,7 @@ def load(sim, name="quicksave"):
         d = json.load(fh)
     if d.get("version") != VERSION:
         raise ValueError(f"Unsupported save version {d.get('version')}")
+    sim._end_expedition()
     sim.warp.reset()
     sim.autopilot.mode = None
     sim.destroyed = None
@@ -70,3 +73,7 @@ def load(sim, name="quicksave"):
     elif t:
         sim.nav.target = sim.system.by_name.get(t["name"]) or next((m for m in sim.nav.markers if m.key == t["key"]), None)
     sim.save_checkpoint()
+    if d.get("expedition"):
+        Expedition.restore(sim, d["expedition"], sim.threaded)
+        e = sim.exp
+        sim.nav.target = sim.nav.target or e.marks["lander" if e.driving else "ship"]

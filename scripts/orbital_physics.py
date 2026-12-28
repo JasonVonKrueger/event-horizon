@@ -3,6 +3,7 @@
 Pure numpy/double precision. No Blender imports.
 """
 import math
+from functools import lru_cache
 import numpy as np
 from configuration import G, C
 
@@ -14,6 +15,13 @@ def norm(v):
 def unit(v):
     n = norm(v)
     return np.asarray(v, float) / n if n > 0 else np.array([0.0, 1.0, 0.0])
+
+
+def cross(a, b):
+    """Cross product of two 3-vectors, many times faster than numpy's general one."""
+    a0, a1, a2 = a
+    b0, b1, b2 = b
+    return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0], float)
 
 
 def solve_kepler(mean_anomaly, ecc):
@@ -28,6 +36,16 @@ def solve_kepler(mean_anomaly, ecc):
     return e
 
 
+@lru_cache(4096)
+def _orbit_axes(inc, node, peri):
+    """Directions of periapsis and of motion there."""
+    co, so = math.cos(node), math.sin(node)
+    cw, sw = math.cos(peri), math.sin(peri)
+    ci, si = math.cos(inc), math.sin(inc)
+    return (np.array([co * cw - so * sw * ci, so * cw + co * sw * ci, sw * si]),
+            np.array([-co * sw - so * cw * ci, -so * sw + co * cw * ci, cw * si]))
+
+
 def kepler_state(a, ecc, inc, node, peri, m0, mu, t):
     """Position (km) and velocity (km/s) on a Kepler ellipse at time *t* seconds."""
     n = math.sqrt(mu / a ** 3)
@@ -37,11 +55,7 @@ def kepler_state(a, ecc, inc, node, peri, m0, mu, t):
     x, y = a * (ce - ecc), a * b * se
     f = n * a / (1 - ecc * ce)
     vx, vy = -f * se, f * b * ce
-    co, so = math.cos(node), math.sin(node)
-    cw, sw = math.cos(peri), math.sin(peri)
-    ci, si = math.cos(inc), math.sin(inc)
-    p = np.array([co * cw - so * sw * ci, so * cw + co * sw * ci, sw * si])
-    q = np.array([-co * sw - so * cw * ci, -so * sw + co * cw * ci, cw * si])
+    p, q = _orbit_axes(inc, node, peri)
     return p * x + q * y, p * vx + q * vy
 
 
@@ -136,8 +150,8 @@ def orbit_elements(r, v, mu):
     """Semi-major axis, eccentricity, periapsis, apoapsis (km) of the osculating orbit."""
     rn = norm(r)
     energy = 0.5 * float(np.dot(v, v)) - mu / rn
-    h = np.cross(r, v)
-    e = norm(np.cross(v, h) / mu - np.asarray(r) / rn)
+    h = cross(r, v)
+    e = norm(cross(v, h) / mu - np.asarray(r) / rn)
     if abs(energy) < 1e-12:
         return math.inf, e, norm(h) ** 2 / (2 * mu), math.inf
     a = -mu / (2 * energy)
@@ -187,11 +201,11 @@ def quat_matrix(q):
 def quat_look(forward, up):
     """Orientation with body +Y along *forward* and +Z as near *up* as possible."""
     f = unit(forward)
-    r = np.cross(f, up)
+    r = cross(f, up)
     if norm(r) < 1e-6:
-        r = np.cross(f, [1.0, 0, 0] if abs(f[0]) < 0.9 else [0, 1.0, 0])
+        r = cross(f, [1.0, 0, 0] if abs(f[0]) < 0.9 else [0, 1.0, 0])
     r = unit(r)
-    m = np.column_stack([r, f, np.cross(r, f)])
+    m = np.column_stack([r, f, cross(r, f)])
     # Shepperd's method: divide by the largest component, so half-turns keep the right signs.
     k = np.array([1 + m[0, 0] + m[1, 1] + m[2, 2], 1 + m[0, 0] - m[1, 1] - m[2, 2],
                   1 - m[0, 0] + m[1, 1] - m[2, 2], 1 - m[0, 0] - m[1, 1] + m[2, 2]])

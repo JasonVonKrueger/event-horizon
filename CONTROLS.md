@@ -32,6 +32,26 @@ Change any key in `data/controls.json`. Names are Blender event types. F1 shows 
 | + / - | Warp factor |
 | K | Smart cruise: picks speed for a sensible trip time |
 
+| Lander | |
+|---|---|
+| L | From orbit: launch the lander. Landed: bring out the rover. Beside the Meridian: dock |
+| P | Automatic landing |
+| O | Return to the Meridian and dock |
+| R / F | Up / down |
+| W A S D | Move over the ground |
+| Mouse | Turn and tilt |
+| Shift / Space | Faster / hold position |
+| G | Assisted or Newtonian flight |
+
+| Rover | |
+|---|---|
+| W / S | Drive / reverse |
+| A / D | Steer |
+| Shift / Space | Fast / brake |
+| Mouse | Look around |
+| N | Lamps |
+| L | Board the lander, within 14 m of it and nearly stopped |
+
 | View and system | |
 |---|---|
 | C | Cockpit, chase, free camera |

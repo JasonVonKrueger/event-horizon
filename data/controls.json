@@ -117,5 +117,11 @@
   ],
   "zoom_out": [
     "WHEELDOWNMOUSE"
+  ],
+  "lander": [
+    "L"
+  ],
+  "lamps": [
+    "N"
   ]
 }

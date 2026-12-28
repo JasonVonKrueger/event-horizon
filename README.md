@@ -24,6 +24,13 @@ Esc opens the pause menu, which has Exit. Blender's own shortcuts are never chan
 4. Press **C** for the outside view. Hold the right mouse button to look around.
 5. Press **M** for the map. The STARS tab leads to Nyx (binary stars, volcanic and ocean worlds, an abandoned station) and Abyss (the black hole).
 
+### Landing
+
+1. In orbit around a planet or moon with solid ground, press **L**. The lander Halcyon drops away from the ship.
+2. Press **P** for an automatic landing, which takes about a minute and a half. Any flight key takes over.
+3. On the ground press **L** again for the rover. Drive with **W A S D**, brake with **Space**, light the lamps with **N**.
+4. The green mark on the rover's compass points back to the lander. Stop beside it and press **L**, then **O** to return to the ship.
+
 All keys are in [CONTROLS.md](CONTROLS.md), and F1 shows them in flight.
 
 ## Places
@@ -54,6 +61,7 @@ Ray-traced stills with the ship rendered in Cycles:
 - The ship's position is kept relative to the body it is near, and everything is sent to the graphics card relative to the camera. That is what stops jitter light-years from the origin.
 - The live view is drawn by this project's own shaders through Blender's GPU module, **not by EEVEE**. EEVEE works in single precision and cannot hold a cockpit switch and a 150-million-kilometre orbit in one scene, nor bend light around a black hole.
 - The ship, cockpit, station, satellite and asteroids are Blender meshes (asteroids by Geometry Nodes) in `EventHorizon.blend`, exported to `assets/` with baked occlusion. Planets, stars, nebulae and sky have no image textures. They are computed, so they never tile.
+- The ground is the same mathematics as the planet seen from orbit, computed on the processor in nested grids (cells of 0.5 m and up) around the craft. The planet's own shader then colours it, so nothing changes on the way down.
 - Asteroids are instanced, with three levels of detail and culling by view and distance.
 
 | Change | File |
@@ -62,6 +70,7 @@ Ray-traced stills with the ship rendered in Cycles:
 | Keys | `data/controls.json` |
 | Planets, orbits, nebulae, discoveries | `data/star_systems.json`, `data/celestial_objects.json` |
 | Cockpit | `scripts/cockpit_model.py` (shape), `scripts/cockpit_screens.py` (displays) |
+| Lander and rover | `scripts/landing_model.py` (shape), `scripts/expedition.py` (flight and driving), `scripts/terrain.py` (ground) |
 | Ship and station models | `scripts/build_assets.py`. After changing any model, run it with `blender -b --python scripts/build_assets.py` |
 
 Running `build_assets.py` overwrites `EventHorizon.blend`.
@@ -72,7 +81,7 @@ Running `build_assets.py` overwrites `EventHorizon.blend`.
 
 **Approximated:** one gravity source at a time (patched conics); pseudo-Newtonian gravity close to the black hole; single-scattering atmospheres; disk structure is procedural.
 
-**Invented, for playability:** warp drive; the hull's gravity compensation near the black hole; engine power that grows with altitude in Assisted mode; light intensity is compressed so that distant planets are not black; nebulae are far brighter than an eye would see.
+**Invented, for playability:** warp drive; the hull's gravity compensation near the black hole; engine power that grows with altitude in Assisted mode; a lander that comes down from thousands of kilometres in ninety seconds and never runs out of fuel; light intensity is compressed so that distant planets are not black; nebulae are far brighter than an eye would see.
 
 ## Performance
 
@@ -88,14 +97,18 @@ Measured on an RTX 4060 Laptop GPU and i7-13650HX, in the 1920x1111 viewport abo
 
 These figures are from version 1.2.0. Compared side by side on HIGH, version 1.3.0 takes 5 to 25 % longer per frame in normal flight and 23 to 34 % longer during warp.
 
+In version 1.4.0, landing and driving on Aurelia and Selene ran at a median of 8 to 17 ms per frame on HIGH, depending on the laptop's power state. In the later of two runs no frame took longer than 51 ms. The first landing ever made on a computer can pause for a second or two while the graphics driver prepares the ground shaders.
+
 Speed depends on the laptop's power state. When it held the graphics card near 45 W, HIGH ran at 42 to 80. Adaptive resolution lowers the resolution when the rate falls below 45 frames per second. In a two-minute soak, memory stayed between 789 and 791 MB.
 
 ## Known limitations
 
 - An early test run showed Aurelia without its surface for some frames. Several possible causes were removed and it has not come back, but the fault could not be reproduced afterwards, so no single cause is proven. `tests/play.py` now checks every frame for it.
-- Not built: meteor showers, solar particle storms, landing, and a rotating (Kerr) black hole.
+- Not built: meteor showers, solar particle storms, and a rotating (Kerr) black hole.
 - Planets and rocks near the black hole are not lensed; the companion star, background stars, sky and disk are.
-- You can fly close to a surface, but detail fades below roughly 100 km and touching the ground is a collision.
+- Only the lander can land. For the Meridian, touching the ground is a collision. Gas giants, stars, black holes and open water cannot be landed on.
+- There are no plants, buildings or animals on the ground, and surface finds are limited to what V scans.
+- Rhodan's rift, Cinder's cliffs and the vents of Brask have a simplified shape at ground level.
 - Collisions treat rocks as spheres. The station has no collision shape.
 - Time acceleration is off during warp and close to the black hole.
 - Tested only on Windows with an NVIDIA card and the Vulkan backend.

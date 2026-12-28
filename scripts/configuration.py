@@ -14,7 +14,8 @@ SAVES = os.path.join(ROOT, "saves")
 SHADERS = os.path.join(ROOT, "assets", "shaders")
 ROCK_FILES = [f"asteroids/rock_{i:02d}_lod{l}.npz" for i in range(12) for l in range(3)] + ["asteroids/nucleus.npz"]
 ASSET_FILES = ROCK_FILES + ["spacecraft/hull.npz", "spacecraft/cockpit.npz", "spacecraft/canopy.npz", "stations/station.npz",
-                            "stations/satellite.npz", "textures/noise_128.npy"]
+                            "stations/satellite.npz", "textures/noise_128.npy",
+                            *(f"landing/{n}.npz" for n in ("lander", "cabin", "cabin_glass", "rover", "wheel"))]
 
 
 def missing_assets():
@@ -96,6 +97,7 @@ DEFAULT_CONTROLS = {
     "time_faster": ["PERIOD"], "time_slower": ["COMMA"],
     "accel_up": ["RIGHT_BRACKET"], "accel_down": ["LEFT_BRACKET"],
     "look": ["RIGHTMOUSE", "LEFT_ALT"], "zoom_in": ["WHEELUPMOUSE"], "zoom_out": ["WHEELDOWNMOUSE"],
+    "lander": ["L"], "lamps": ["N"],
 }
 
 

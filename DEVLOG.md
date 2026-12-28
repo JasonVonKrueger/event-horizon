@@ -2,7 +2,7 @@
 
 Read this first when continuing the project.
 
-## State, 2026-12-27: version 1.3.0
+## State, 2026-12-27: version 1.4.0
 
 | Phase | Result |
 |---|---|
@@ -11,6 +11,8 @@ Read this first when continuing the project.
 | 3 Three systems | Helios, Nyx, Abyss, belts, comets, nebulae, black hole. Done. Belt, Nyx, Abyss and the Veil flown in a window. Helios second pass in 1.2.0: new geology, Calder, Thole; Goliath, Brask, Thole, Calder, Rhodan and Comet Veyra flown in a window. 1.3.0 (the specification's Phase 4, interstellar): new nebulae with their own stars, generated binaries and white dwarfs, lensed companion star. |
 | 4 Performance | Presets, LOD, culling, adaptive resolution, soak test. Done. |
 | 5 Polish | Cycles stills, discoveries, documentation. Done except the list below. |
+
+Results for 1.4.0: 65/65 simulation tests; 22/22 in the full playthrough; 12/12 in the landing flights to Aurelia, Selene and Rhodan (`tests/play.py -- <out> HIGH land selene`).
 
 Results for 1.3.0: 53/53 simulation tests; 22/22 checks in the full playthrough; 4/4 to Nyx, both with the new cockpit and warp
 view; 4/4 to the Veil, Abyss and the generated system Lonaga, flown before those two were changed.
@@ -22,6 +24,12 @@ start text block both work; a missing asset is reported before take-off.
 Versioned copies start at 1.0.0 (`versions/`). None were kept for the earlier phases.
 
 ## Decisions
+- Landing: `sim.exp` (an `Expedition`) exists while the lander is away, and `sim.ship` is then the lander or rover. The Meridian keeps orbiting as `exp.mother`. Craft are simulated in metres in the planet's rotating frame and exported to the usual state.
+- `scripts/terrain.py` is a double-precision port of the height functions in `planet.glsl`. Change both together, or the ground will no longer match the view from orbit.
+- Terrain grids hang on an anchor from a fixed lattice. Heights differ by metres between anchors, so the anchor is saved with the game and is not changed below 3 km.
+- Terrain is drawn into a G-buffer and shaded by the planet shader compiled with `GROUND`. Tests set `sim.threaded = False` for reproducible terrain.
+- Use `op.cross` for single vectors. `np.cross` took a third of the physics time.
+- A full asset build changes `hull`, `satellite` and `station.npz` only by bake noise; restore them from git. `build_assets.py -- landing` rebuilds just the landing craft.
 - The cockpit is built in `scripts/cockpit_model.py`. Its four displays share one texture, drawn by `scripts/cockpit_screens.py` in zones laid out in `renderer_constants.py` (`SCREENS`, `PANELS`); one zone is redrawn every 1/30 s. 1.1 and 1.2 had a single curved touchscreen; for 1.3 the user asked for a busier, worn cockpit after a film reference. The keys show state only and cannot be clicked, because the mouse steers.
 - Cockpit triangles are exported nearest first from the pilot's eye, which cancels the cost of the added detail.
 - The warp streaks are `warpTunnel()` in `post.glsl`, drawn only while the warp field is active.
@@ -47,9 +55,9 @@ Versioned copies start at 1.0.0 (`versions/`). None were kept for the earlier ph
 1. The missing planet surface seen in the first in-window run (README, Known limitations). Watch `planet surface present in every frame`.
 2. Meteor showers, solar particle storms.
 3. Kerr black hole; lensing of planets near the hole.
-4. Terrain detail below 100 km; landing.
+4. Surface finds and places to visit on the ground.
 5. Collision shape for Erebus Station.
 6. Test on AMD, Intel, Linux and macOS (Metal).
 
 ## Next milestone
-1.4: low-altitude terrain and solar weather.
+1.5: surface discoveries and solar weather.

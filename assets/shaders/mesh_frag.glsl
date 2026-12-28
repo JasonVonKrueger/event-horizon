@@ -40,10 +40,10 @@ void main() {
   if (ROCKS > 0.5) {
     float comp = floor(vInst.x + 0.5), sd = vInst.y * 13.0; float fo = foot;
     vec4 d = fbmd(vP + sd, 2.6, 9, 0.62, fo), r = ridged(vP + sd + 4.0, 3.4, 7, 0.55, fo);
-    vec3 a0 = comp < 0.5 ? vec3(0.195, 0.168, 0.142) : comp < 1.5 ? vec3(0.33, 0.29, 0.25) : comp < 2.5 ? vec3(0.052, 0.049, 0.047) : vec3(0.50, 0.55, 0.60);
-    metal = comp > 0.5 && comp < 1.5 ? 0.55 * sat(0.6 + d.w * 1.8) : 0.0; rough = comp > 2.5 ? 0.42 + 0.35 * sat(0.5 + d.w) : 0.88 - 0.36 * metal;
+    vec3 a0 = comp < 0.5 ? vec3(0.195, 0.168, 0.142) : comp < 1.5 ? vec3(0.33, 0.29, 0.25) : comp < 2.5 ? vec3(0.052, 0.049, 0.047) : comp < 3.5 ? vec3(0.50, 0.55, 0.60) : md.d[11].xyz;
+    metal = comp > 0.5 && comp < 1.5 ? 0.55 * sat(0.6 + d.w * 1.8) : 0.0; rough = comp > 2.5 && comp < 3.5 ? 0.42 + 0.35 * sat(0.5 + d.w) : 0.88 - 0.36 * metal;
     alb = a0 * vInst.z * (0.92 + 0.75 * d.w) * mix(1.0, 0.62, smoothstep(0.75, 1.05, r.w)); alb = mix(alb, alb * vec3(1.18, 0.98, 0.82), sat(d.x * 0.25 + 0.3) * step(comp, 0.5));
-    if (comp > 2.5) alb = mix(alb, vec3(0.17, 0.14, 0.12), smoothstep(0.05, 0.4, noise3(vP * 1.9 + sd)) * 0.75);
+    if (comp > 2.5 && comp < 3.5) alb = mix(alb, vec3(0.17, 0.14, 0.12), smoothstep(0.05, 0.4, noise3(vP * 1.9 + sd)) * 0.75);
     vec3 g = d.xyz * 0.085 + r.xyz * 0.050; for (int i = 0; i < 4; i++) { float fsh; float f = 1.35 * pw(2.1, float(i)); float w = sat(1.7 - fo * f * 7.0); if (w > 0.0) g += craterLayer(vP, f, 0.62, sd + float(i) * 7.0, fsh).xyz * w * 0.55; }
     vec3 no = normalize(vNo); vec3 pn = normalize(no - (g - no * dot(g, no)) * 0.62);
     // Object-space detail normal to world space through the instance rotation (uniform scale).
@@ -102,7 +102,7 @@ void main() {
   }
   vec3 F0 = mix(vec3(0.04), alb, metal), dc = alb * (1.0 - metal); float nl = dot(N, SUN); vec3 c = vec3(0.0);
   if (nl > 0.0 && SUN_I > 0.0) {
-    float sh = shadow(vW, ng) * (ROCKS > 0.5 ? smoothstep(-0.05, 0.12, dot(ng, SUN)) : 1.0); vec3 H = normalize(V + SUN); vec3 F = F0 + (1.0 - F0) * pw(1.0 - sat(dot(V, H)), 5.0);
+    float sh = shadow(vW, ng) * (ROCKS > 0.5 ? smoothstep(-0.05, 0.12, dot(ng, SUN)) : 1.0) * (1.0 - vInst.w); vec3 H = normalize(V + SUN); vec3 F = F0 + (1.0 - F0) * pw(1.0 - sat(dot(V, H)), 5.0);
     c += (dc + F * min(ggxSpec(N, V, SUN, max(rough, 0.07)), 40.0) * PI * 0.32) * nl * sh * SUN_C * SUN_I;
   }
   if (SUN2_I > 0.0) c += dc * sat(dot(N, SUN2)) * SUN2_C * SUN2_I;
@@ -110,7 +110,7 @@ void main() {
   vec3 spec = mix(textureLod(envTex, equirectFromDir(R), 0.0).rgb, textureLod(irrTex, equirectFromDir(R), 0.0).rgb, smoothstep(0.10, 0.62, rough)); vec2 br = envBRDF(rough, nv);
   c += (dc * irr + min(spec, vec3(8.0)) * (F0 * br.x + br.y) * mix(1.0, ao, 0.7)) * ao * ENV_GAIN;
   if (CABIN > 0.0) {                                                      // instrument glow and dim cabin lamps
-    vec3 no = normalize(vNo), q = vP - vec3(0.0, 22.05, 1.62), lit = vec3(0.0);           // q: metres from the pilot's eye
+    vec3 no = normalize(vNo), q = vP - md.d[10].xyz, lit = vec3(0.0);           // q: metres from the pilot's eye
     vec3 a = vec3(0.0, 0.80, -0.30) - q; float d = dot(a, a); lit += vec3(0.34, 0.58, 0.80) * sat(dot(no, normalize(a)) * 0.75 + 0.25) * 0.150 / (0.10 + d);   // monitors
     a = vec3(0.0, 0.62, 0.36) - q; d = dot(a, a); lit += vec3(0.52, 0.68, 0.92) * sat(dot(no, normalize(a)) * 0.85 + 0.15) * 0.170 / (0.12 + d);                // overhead
     a = vec3(0.0, 0.10, -0.95) - q; d = dot(a, a); lit += vec3(1.0, 0.62, 0.34) * sat(dot(no, normalize(a))) * 0.090 / (0.10 + d);                              // footwell

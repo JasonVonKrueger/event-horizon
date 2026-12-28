@@ -79,8 +79,8 @@ class Body:
         if self.d.get("tidally_locked") and self.parent and self.a:
             p, v = self.local_state(t)
             x = op.unit(-p)
-            z = op.unit(np.cross(p, v))
-            return np.column_stack([x, np.cross(z, x), z])
+            z = op.unit(op.cross(p, v))
+            return np.column_stack([x, op.cross(z, x), z])
         ang = 2 * math.pi * math.fmod(t / self.rotation_period, 1.0) + math.radians(self.d.get("lon0", 0))
         c, s = math.cos(ang), math.sin(ang)
         ct, st = math.cos(self.tilt), math.sin(self.tilt)

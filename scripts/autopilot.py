@@ -59,13 +59,13 @@ class Autopilot:
             lo = body.radius * 40
         # Stay where the ship arrived when that is safe: a small moon's gravity makes long descents take an hour.
         self.orbit_radius = max(min(r, body.soi * .75), lo)
-        h = np.cross(ship.pos, ship.vel)
+        h = op.cross(ship.pos, ship.vel)
         if op.norm(ship.vel) < .1 * op.circular_velocity(body.mu, r):
             # Prograde, close to the direction the ship already faces.
             f = ship.forward - op.unit(ship.pos) * float(ship.forward @ op.unit(ship.pos))
-            h = np.cross(ship.pos, f if op.norm(f) > .15 else np.cross([0, 0, 1.0], ship.pos))
+            h = op.cross(ship.pos, f if op.norm(f) > .15 else op.cross([0, 0, 1.0], ship.pos))
             if op.norm(h) < 1e-6 * r:
-                h = np.cross(ship.pos, [1.0, 0, 0])
+                h = op.cross(ship.pos, [1.0, 0, 0])
         self.orbit_axis = op.unit(h)
         self.orbit_body = body
         self.mode = "ORBIT"
@@ -83,7 +83,7 @@ class Autopilot:
         r = op.norm(ship.pos)
         rad = ship.pos / r
         gm = op.norm(grav) * r * r if body.kind == "black_hole" else body.mu
-        tangent = op.unit(np.cross(self.orbit_axis, rad))
+        tangent = op.unit(op.cross(self.orbit_axis, rad))
         plane_err = float(ship.pos @ self.orbit_axis)
         vc = math.sqrt(gm / r)
         gain = max(.02, vc / r * 6)

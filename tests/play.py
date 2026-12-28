@@ -1,6 +1,6 @@
 """Interactive test in a real Blender window, driven by simulated keyboard and mouse events.
 
-    blender EventHorizon.blend --enable-event-simulate --python tests/play.py -- <outdir> [preset] [destination]
+    blender EventHorizon.blend --enable-event-simulate --python tests/play.py -- <outdir> [preset] [destination | land BODY]
 
 Every step goes through Blender's own event queue and the modal operator, exactly as for a player.
 """
@@ -84,9 +84,13 @@ def check(name, ok, info=""):
     say("PASS" if ok else "FAIL", name, info)
 
 
+quiet = [0.0]
+
+
 def shot(name):
     with bpy.context.temp_override(window=win()):
         bpy.ops.screen.screenshot(filepath=os.path.join(out, name + ".png"))
+    quiet[0] = time.perf_counter() + .4
 
 
 def S():
@@ -121,6 +125,9 @@ def play():
     yield 4
     measure("cockpit, Aurelia")
     shot("01_start")
+    if leg.startswith("land "):
+        yield from expedition(s, leg[5:])
+        return
     if leg:
         yield from tour(s, leg)
         return
@@ -283,6 +290,115 @@ def tour(s, name):
     measure(target.name + " chase")
     tap("C")
     tap("C")
+    if watch["frames"]:
+        check("planet surface present in every frame", watch["missing"] == 0, watch)
+
+
+def expedition(s, name):
+    """From orbit to the ground, a drive, and back aboard, all with the keyboard."""
+    import numpy as np
+    import orbital_physics as op
+    sim = s.sim
+    b = next(o for n, o in sim.system.by_name.items() if n.lower() == name)
+    d = op.unit([.5, .8, .33])
+    sim.ship.ref, sim.ship.pos = b, d * b.safe_distance
+    sim.ship.vel = op.unit(np.cross([0, 0, 1.0], d)) * op.circular_velocity(b.mu, b.safe_distance)
+    sim.ship.coasting = True
+    yield 1
+    gaps, last, draw = [], [None], s.draw
+
+    def timed(w, h):                                        # waits between frames, without those caused by screenshots
+        now = time.perf_counter()
+        if last[0] and now > quiet[0]:
+            gaps.append(now - last[0])
+        last[0] = now
+        draw(w, h)
+    s.draw = timed
+
+    def part(label):
+        measure(label)
+        g = sorted(gaps) or [0]
+        perf[label]["frame_ms"] = [round(1000 * g[min(len(g) - 1, int(len(g) * k))]) for k in (.5, .95, .99, 1)]
+        gaps.clear()
+        say("FRAME ms: median, 95 %, 99 %, longest", label, perf[label]["frame_ms"], len(g))
+    shot(name + "_1_orbit")
+    part("orbit")
+    tap("L")
+    yield 1
+    e = sim.exp
+    check("L releases the lander", e and sim.ship.craft == "lander" and s.rig.of == "lander")
+    yield 1.5
+    shot(name + "_2_released")
+    part("released")
+    tap("P")
+    ok = yield from until(lambda: e.agl < 30000, 90)
+    shot(name + "_3_descent")
+    part("high descent")
+    ok = yield from until(lambda: e.agl < 300, 60)
+    shot(name + "_4_low")
+    part("low descent")
+    tap("C")
+    ok = yield from until(lambda: e.agl < 9, 40)
+    shot(name + "_5_flare")
+    ok = yield from until(lambda: e.landed or sim.destroyed, 40)
+    check("lands by itself", e.landed and not sim.destroyed, f"slope {e.incline:.1f} deg, hull {e.lander.integrity:.2f}")
+    yield 1
+    shot(name + "_6_landed")
+    part("landed, chase")
+    tap("L")
+    yield 1.5
+    check("L brings out the rover", sim.ship.craft == "rover")
+    ev("W")
+    yield 5
+    shot(name + "_7_drive")
+    check("W drives", op.norm(e.rover.v) > 3, f"{op.norm(e.rover.v) * 3.6:.0f} km/h, {e.rover.odometer:.0f} m")
+    h = e.heading
+    ev("D")
+    yield 1.5
+    ev("D", "RELEASE")
+    turned = (e.heading - h + 180) % 360 - 180
+    check("D steers right", 5 < turned < 170, f"{turned:.0f} deg")
+    part("driving, chase")
+    tap("C")
+    tap("C")
+    yield 3
+    shot(name + "_8_seat")
+    part("driving, seat")
+    y = s.rig.yaw
+    x0, y0 = pos
+    for i in range(6):
+        ev("MOUSEMOVE", "NOTHING", x0 - 10 * (i + 1), y0)
+        yield .03
+    check("mouse looks around", s.rig.yaw > y + .02, f"{s.rig.yaw - y:.2f}")
+    ev("W", "RELEASE")
+    ev("SPACE")
+    ok = yield from until(lambda: e.rover.fixed, 15)
+    ev("SPACE", "RELEASE")
+    check("Space stops and parks", ok)
+    tap("F5")
+    yield .5
+    p = e.rover.p.copy()
+    tap("F9")
+    yield 1.5
+    e = sim.exp
+    check("save and load on the ground", e and e.driving and op.norm(e.rover.p - p) < .3)
+    e._stand(e.rover, *(v + 6 for v in e.terrain.to_xy(op.unit(e.lander.p))), op.quat_matrix(e.rover.b)[:, 1])
+    yield .5
+    shot(name + "_9_home")
+    tap("L")
+    yield .5
+    check("L boards the lander", not e.driving)
+    gaps.clear()
+    tap("O")
+    yield 8
+    shot(name + "_10_ascent")
+    ok = yield from until(lambda: sim.exp is None or op.norm(e.lander.pos - e.mother.pos) < .16, 90)
+    shot(name + "_11_meridian")
+    ok = yield from until(lambda: sim.exp is None, 40)
+    check("docks with the Meridian", ok and sim.ship.craft == "" and not sim.destroyed)
+    part("return")
+    yield 1
+    shot(name + "_12_aboard")
     if watch["frames"]:
         check("planet surface present in every frame", watch["missing"] == 0, watch)
 

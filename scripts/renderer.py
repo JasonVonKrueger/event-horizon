@@ -16,7 +16,8 @@ import atmosphere as atm
 from celestial_bodies import Body
 from optimization import cull_instances
 from configuration import AU, LY
-from renderer_constants import ENGINES, RINGS
+from ground import Ground, dust_shader, ground_shader
+from renderer_constants import ENGINES, LANDER_ENGINE, RINGS
 
 SPACECRAFT = os.path.join(cfg.ROOT, "assets", "spacecraft")
 _SRC = {}
@@ -88,10 +89,10 @@ def _quad():
 
 
 FULL_VERT = "void main(){ vec4 r = %s; gl_Position = vec4(mix(r.xy, r.zw, pos * 0.5 + 0.5), 0.0, 1.0); }"
-FRAME_ROWS, BODY_ROWS, MESH_ROWS = 18, 28, 12
+FRAME_ROWS, BODY_ROWS, MESH_ROWS = 18, 34, 12
 
 
-def make_shader(files, body=False, textures=(), defines=()):
+def make_shader(files, body=False, textures=(), defines=(), depth=False):
     """Fragment-only pass over a screen rectangle."""
     info = GPUShaderCreateInfo()
     info.typedef_source(f"struct Fr{{vec4 d[{FRAME_ROWS}];}};\nstruct Bd{{vec4 d[{BODY_ROWS}];}};")
@@ -104,6 +105,8 @@ def make_shader(files, body=False, textures=(), defines=()):
         info.define(d)
     info.vertex_in(0, "VEC2", "pos")
     info.fragment_out(0, "VEC4", "fragColor")
+    if depth:
+        info.depth_write("ANY")
     info.vertex_source(FULL_VERT % ("bd.d[27]" if body == "rect" else "vec4(-1.0, -1.0, 1.0, 1.0)"))
     info.fragment_source("\n".join(_src(f) for f in files))
     return gpu.shader.create_from_info(info)
@@ -154,6 +157,9 @@ def make_mesh_shader(shadow=False):
             info.sampler(n, "FLOAT_2D", t)
         info.fragment_source(head + _src("mesh_frag.glsl"))
     return gpu.shader.create_from_info(info)
+
+
+GROUND_TEX = ("gATex", "gBTex", "gCTex", "gsTex")
 
 
 class Mesh:
@@ -240,6 +246,8 @@ class Renderer:
         self.ship_inst = Instances()
         self.obj_inst = Instances()
         self.rock_inst = {}
+        self.ground = Ground(self)
+        self.ship_shade = 1.0
         self.black = GPUTexture((1, 1), format="RGBA16F", data=fbuf(np.zeros(4)))
 
     # -- resources ---------------------------------------------------------------
@@ -258,6 +266,10 @@ class Renderer:
             table = {
                 "terra": lambda: make_shader([c, a, "planet.glsl"], "rect", defines=["TERRA"]),
                 "rocky": lambda: make_shader([c, a, "planet.glsl"], "rect", defines=["ROCKY"]),
+                "terra_ground": lambda: make_shader([c, a, "planet.glsl"], "rect", GROUND_TEX, ["TERRA", "GROUND"]),
+                "rocky_ground": lambda: make_shader([c, a, "planet.glsl"], "rect", GROUND_TEX, ["ROCKY", "GROUND"]),
+                "ground": ground_shader, "dust": dust_shader,
+                "ground_depth": lambda: make_shader([c, "ground_depth.glsl"], "rect", ["gATex"], depth=True),
                 "gas": lambda: make_shader([c, a, "planet.glsl"], "rect", defines=["GAS"]),
                 "star": lambda: make_shader([c, "star.glsl"], "rect"),
                 "hole": lambda: make_shader([c, "black_hole.glsl"], "rect", ["skyTex"]),
@@ -596,6 +608,11 @@ class Renderer:
                 if size < .8:
                     continue
                 u, ext = self._planet_block(b, c, frame)
+                if self.ground.active and not env and b is self.ground.exp.body:
+                    self.ground.fill(u, cam)
+                    self._pass(b.shader["type"] + "_ground", frame, u, self.ground.textures())
+                    n += 1
+                    continue
                 if frame.a[8, 0] < .5:
                     rect = self._rect(c / b.radius, ext, frame)
                     if rect is None:
@@ -792,19 +809,50 @@ class Renderer:
             mesh.batch.draw_instanced(sh, instance_start=0, instance_count=1)
             return
 
+    def _draw_mother(self, cam):
+        """The Meridian, seen from the lander."""
+        e = self.sim.exp
+        p = (e.mother.pos - e.craft.pos) * 1000 - cam["off"]
+        d = op.norm(p)
+        if d > 6e4:
+            return
+        inst = np.zeros((1, 16), np.float32)
+        m = op.quat_matrix(e.mother.q)
+        for i in range(3):
+            inst[0, i * 4:i * 4 + 3], inst[0, i * 4 + 3] = m[i], p[i]
+        self._mesh_common(self.obj_u, self.ship_lights, self.ship_sun, max(.5, d * .002), d * 4 + 5000)
+        self.obj_u.push()
+        sh = self.shader("mesh")
+        self._bind_mesh(sh, self.frame, self.obj_u)
+        self.ground._instances(sh, "mother", "spacecraft/hull", inst)
+
     def update_ship_light(self, cam):
         """Sunlight reaching the ship: eclipses, atmospheric reddening, direction."""
         sim = self.sim
-        self.ship_lights = L = self.lights_at(sim.ship_pos)
+        at = self._above_ground(sim.ship_pos)
+        self.ship_lights = L = self.lights_at(at)
         vis, tint = 1.0, np.ones(3)
+        self.ship_shade = 1.0
         if L:
             for o in sim.system.bodies:
                 if o.kind in ("planet", "moon"):
-                    p = sim.ship_pos - sim.states[o][0]
+                    p = at - sim.states[o][0]
                     vis *= atm.sphere_visibility(p, L[0][0], np.zeros(3), o.radius, L[0][3])
                     tint = tint * atm.grazing_tint(p, L[0][0], o)
-        self.ship_sun = (vis, tint)
         cam["sunlit"] = vis
+        if sim.exp:
+            self.ship_shade = self.ground.light(sim.exp)
+        self.ship_sun = (vis, tint)
+
+    def _above_ground(self, pos):
+        """*pos* lifted just clear of the mean globe, for the parts of the picture that use the smooth planet."""
+        e = self.sim.exp
+        if e is None:
+            return pos
+        c = self.sim.states[e.body][0]
+        v = pos - c
+        r, lo = op.norm(v), e.body.radius * 1.0004
+        return c + v * (lo / r) if r < lo else pos
 
     # -- environment probe -------------------------------------------------------------------------------
     def update_env(self, cam):
@@ -816,7 +864,7 @@ class Renderer:
         if self.frame_no % 8 and self.env_done == self.sim.system.key:
             return
         self.env_done = self.sim.system.key
-        c = dict(cam, pos=self.sim.ship_pos)
+        c = dict(cam, pos=self._above_ground(self.sim.ship_pos))
         self.frame_block(self.env_frame, c, 256, 128, True)
         self.env_frame.a[7, 0] = -4
         self.env_frame.a[8, 1] = 6
@@ -866,20 +914,34 @@ class Renderer:
         self.ship_inst.push(inst)
         # Any alternate camera far from the hull still needs a sane depth range.
         near, far = (.04, 60.0) if inside else (.5, max(400.0, op.norm(cam["off"]) + 120))
-        self._mesh_common(self.mesh_u, self.ship_lights, self.ship_sun, near, far)
+        craft = getattr(ship, "craft", "")
+        if craft and not inside:
+            near = .15
+        self._mesh_common(self.mesh_u, self.ship_lights, (self.ship_sun[0] * self.ship_shade, self.ship_sun[1]), near, far)
         a = self.mesh_u.a
-        mesh = self.mesh("spacecraft/cockpit" if inside else "spacecraft/hull")
-        centre = (m @ np.array([0, 22.6, 1.3]) if inside else np.zeros(3)) - cam["off"]
-        lit = bool(self.ship_lights) and self.ship_sun[0] > .001
+        a[10, :3] = ship.EYE
+        parts = [("spacecraft/cockpit" if inside else "spacecraft/hull", inst)]
+        centre, reach = (m @ np.array([0, 22.6, 1.3]), 3.4) if inside else (np.zeros(3), 44.0)
+        if craft == "lander":
+            parts = [("landing/cabin", inst)] if inside else [("landing/lander", inst)]
+            centre, reach = m @ np.array([0, .6, 3.4 if inside else 2.8]), 2.9 if inside else 5.2
+        elif craft == "rover":
+            parts = [q for q in self.ground.crafts(cam) if q[0] != "landing/lander"]
+            centre, reach = m @ np.array([0, 0, 1.2]), 3.0
+        centre = centre - cam["off"]
+        glass = "" if craft == "rover" else "landing/cabin_glass" if craft else "spacecraft/canopy"
+        lit = bool(self.ship_lights) and self.ship_sun[0] * self.ship_shade > .001
         if lit:
-            rows, texel = self._shadow_map(mesh, centre, 3.4 if inside else 44.0)
+            rows, texel = self._shadow_map(None, centre, reach)
             a[4:7] = rows
             a[8, 2:] = texel, 1.0 / self.p["shadow"]
         w_ = sim.warp
-        a[7] = (max(0, min(1, abs(ship.throttle))), max(w_.field, w_.charge * .6), 2.6 if inside else 0.0, 0)
+        a[7] = (max(0, min(1, abs(ship.throttle))), max(w_.field, w_.charge * .6), 2.6 if inside and craft != "rover" else 0.0, 0)
         a[9, 0] = 1.0 if (sim.proximity or sim.gravity_status()["level"] == "danger" or ship.integrity < .6) else 0.0
-        if inside:
+        if inside and craft != "rover":
             a[9, 1] = 1.6
+        elif craft:
+            a[9, 1] = 1.0 if self.ground.active else 1.6
         self.mesh_u.push()
         if lit:
             tex, fb = self.shadow
@@ -894,8 +956,8 @@ class Renderer:
                 sh.bind()
                 sh.uniform_block("md", self.mesh_u.ubo)
                 sh.uniform_block("fr", frame.ubo)
-                sh.storage_block("inst", self.ship_inst.buf)
-                mesh.batch.draw_instanced(sh, instance_start=0, instance_count=1)
+                for name, rows in parts:
+                    self.ground._instances(sh, "c" + name, name, rows)
         t = self.target("mesh", w, h)
         with t.bind():
             self._begin(w, h)
@@ -904,12 +966,13 @@ class Renderer:
             gpu.state.blend_set("NONE")
             sh = self.shader("mesh")
             self._bind_mesh(sh, frame, self.mesh_u, self.shadow[0] if lit else None)
-            sh.storage_block("inst", self.ship_inst.buf)
-            mesh.batch.draw_instanced(sh, instance_start=0, instance_count=1)
-            if inside:
+            for name, rows in parts:
+                self.ground._instances(sh, "d" + name, name, rows)
+            if inside and glass:
+                sh.storage_block("inst", self.ship_inst.buf)
                 gpu.state.depth_mask_set(False)
                 gpu.state.blend_set("ALPHA_PREMULT")
-                self.mesh("spacecraft/canopy").batch.draw_instanced(sh, instance_start=0, instance_count=1)
+                self.mesh(glass).batch.draw_instanced(sh, instance_start=0, instance_count=1)
             gpu.state.depth_test_set("NONE")
             gpu.state.depth_mask_set(False)
         return t
@@ -919,8 +982,21 @@ class Renderer:
         thr, chg = max(0.0, s.throttle), max(w.field, .5 * w.charge)
         if cam["mode"] == "COCKPIT" or (thr < .01 and chg < .01):
             return
+        craft = getattr(s, "craft", "")
+        if craft == "rover":
+            return
         u = self._uniform()
         m = op.quat_matrix(s.q)
+        if craft:                       # the lander's engine points down, and is much smaller
+            m = m @ np.array([[1.0, 0, 0], [0, 0, 1], [0, -1, 0]]).T
+            k, e = LANDER_ENGINE
+            u.a[0] = (*(m.T @ cam["off"] / k), thr * .8)
+            for i in range(3):
+                u.a[1 + i, :3] = m[:, i]
+                u.a[5 + i, :3] = (0, e / k, 0) if i == 0 else (0, 1e6, 0)
+            gpu.state.blend_set("ADDITIVE_PREMULT")
+            self._pass("plume", frame, u)
+            return
         u.a[0] = (*(m.T @ cam["off"]), thr)
         for i in range(3):
             u.a[1 + i, :3] = m[:, i]
@@ -963,6 +1039,8 @@ class Renderer:
         w, h = max(64, int(width * k)), max(64, int(height * k))
         self.update_env(cam)
         self.frame_block(self.frame, cam, w, h)
+        if self.ground.prepare(cam, self.frame, w, h):
+            self.ground.cast_shadows(cam, self.frame)
         neb = None
         if near is not None:
             nw, nh = max(32, width // p["nebula_div"]), max(32, height // p["nebula_div"])
@@ -999,6 +1077,10 @@ class Renderer:
             gpu.state.depth_mask_set(True)
             self.draw_rocks(self.frame, cam, w)
             self._objects(self.frame, cam)
+            if self.ground.active:
+                self.ground.draw_objects(cam, self.frame, w, h)
+            elif sim.exp:
+                self._draw_mother(cam)
             gpu.state.depth_test_set("NONE")
             gpu.state.depth_mask_set(False)
             if ship:
@@ -1108,6 +1190,14 @@ class Renderer:
 def camera_dict(sim, rig, **extra):
     """Assemble the camera record the renderer needs from the rig and ship."""
     off, r, u, f = rig.pose(sim.ship)
+    if sim.exp and rig.mode != "COCKPIT":          # keep outside cameras above the ground
+        e = sim.exp
+        m = e.rotation()
+        p = e.craft.p + m.T @ off
+        x, y = e.terrain.to_xy(op.unit(p))
+        low = e.terrain.R + e.terrain.height(x, y) + .7 - op.norm(p)
+        if low > 0:
+            off = off + m @ op.unit(p) * low
     pos = sim.ship_pos + off / 1000.0
     return dict(pos=pos, off=off, r=r, u=u, f=f, fov=rig.fov, mode=rig.mode,
                 ly=sim.system.pos_ly + pos / LY, **extra)

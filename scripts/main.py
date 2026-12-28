@@ -30,7 +30,7 @@ from simulation import Simulation
 VERSION = (1, 0, 0)
 HELD = {"forward", "reverse", "left", "right", "up", "down", "roll_left", "roll_right", "boost", "brake", "look"}
 SHADERS = ("terra", "rocky", "gas", "star", "hole", "sky", "sky_view", "nebula", "copy", "marks", "comet", "plume", "irr", "bloom", "post", "stars",
-           "mesh", "mesh_shadow")
+           "mesh", "mesh_shadow", "terra_ground", "rocky_ground", "ground", "ground_depth", "dust")
 running = None              # the active Session, if any
 
 
@@ -311,7 +311,7 @@ class Session:
         k = self.settings["mouse_sensitivity"] / h
         if self.settings["invert_y"]:
             dy = -dy
-        if self.rig.mode == FREE or "look" in self.sim.controls.held:
+        if self.rig.mode == FREE or self.sim.ship.craft == "rover" or "look" in self.sim.controls.held:    # the rover steers with keys
             self.rig.look(dx * k * 1.7, dy * k * 1.7)
         else:
             m = self.sim.controls.mouse

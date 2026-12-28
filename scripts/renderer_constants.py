@@ -1,5 +1,6 @@
 """Ship reference points shared by the modeller and the real-time renderer (metres, ship space)."""
 ENGINES = [(0, -33.2, 1.9), (-1.75, -33.2, -1.0), (1.75, -33.2, -1.0)]
+LANDER_ENGINE = (.16, .50)       # plume scale compared with the Meridian's, height of the nozzle
 RINGS = [(-3.5, 13.5), (-15.5, 13.5)]
 
 # One texture holds every cockpit display. name: (x, y, width, height) in pixels, origin bottom left.

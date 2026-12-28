@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0 - 2026-12-27
+Landing. Go down to a planet or moon from orbit and drive on it.
+- The lander HALCYON: press L in orbit, P for an automatic landing or fly it by hand, O to return to the Meridian and dock
+- The rover SANDPIPER: press L after landing. Six sprung wheels, steering, lamps, wheel tracks and dust that hangs in air and falls in arcs without it
+- Real ground on every solid world: the hills and craters seen from orbit are the ones you drive over, down to half-metre detail, with rocks and long shadows
+- Both craft have their own cabin with live displays: height and sink rate, a map of the surroundings, a compass that points back to the lander
+- The landing autopilot picks level, dry, sunlit ground. Hard landings damage the lander; if it is lost you are back aboard the Meridian
+- Saving works on the ground
+- Faster physics: a simulated landing now computes in about a third of the time
+- 12 more simulation tests, and a landing flight in the window test
+
 ## 1.3.0 - 2026-12-27
 Phase 4, interstellar exploration, second pass, with a new cockpit and a new warp view.
 - New cockpit: worn grey-green Y-shaped struts, overhead boxes with loose cables, and a console that wraps around the seat with keypads, knobs, vents, a keyboard, gauges and a twin throttle

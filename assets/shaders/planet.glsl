@@ -48,6 +48,22 @@
 #define OCC1 bd.d[22]
 #define OCC2 bd.d[23]
 
+#ifdef GROUND
+#define EAST bd.d[24].xyz
+#define CAM_KM bd.d[24].w         // camera above the mean radius
+#define NORTH bd.d[25].xyz
+#define AGL bd.d[25].w            // craft above the ground, m
+#define UPV bd.d[26].xyz
+#define G_FADE bd.d[26].w
+float craftShadow(vec3 w, vec3 n) {
+  if (bd.d[31].z < 0.5) return 1.0;
+  vec3 q = w + n * bd.d[31].x * 1.5, s = vec3(dot(bd.d[28].xyz, q) + bd.d[28].w, dot(bd.d[29].xyz, q) + bd.d[29].w, dot(bd.d[30].xyz, q) + bd.d[30].w) * 0.5 + 0.5;
+  if (any(lessThan(s, vec3(0.0))) || any(greaterThan(s, vec3(1.0)))) return 1.0;
+  float r = 0.0, a = hash21(gl_FragCoord.xy) * 6.2832;
+  for (int i = 0; i < 10; i++) { float k = sqrt((float(i) + 0.5) / 10.0) * 1.9, t = a + float(i) * 2.39996; r += step(s.z - 0.0006, textureLod(gsTex, s.xy + k * vec2(cos(t), sin(t)) * bd.d[31].y, 0.0).r); }
+  return r / 10.0;
+}
+#endif
 vec3 toBody(vec3 v) { return vec3(dot(bd.d[1].xyz, v), dot(bd.d[2].xyz, v), dot(bd.d[3].xyz, v)); }
 vec3 toWorld(vec3 v) { return bd.d[1].xyz * v.x + bd.d[2].xyz * v.y + bd.d[3].xyz * v.z; }
 vec3 spinAxis() { return bd.d[3].xyz; }
@@ -392,6 +408,11 @@ void main() {
   if (!hit && cover > 0.0) { t0 = b; hit = true; }
   vec3 col = vec3(0.0); float alpha = 0.0; float tg = 1e9;
   vec3 V = -rd;
+#ifdef GROUND
+  vec4 ga = texelFetch(gATex, ivec2(gl_FragCoord.xy), 0), gb = texelFetch(gBTex, ivec2(gl_FragCoord.xy), 0), gc = texelFetch(gCTex, ivec2(gl_FragCoord.xy), 0);
+  hit = ga.w > 0.0; cover = hit ? 1.0 : 0.0; if (hit) t0 = ga.w / (RADIUS_KM * 1000.0);
+  float over = CAM_KM > 0.0 ? smoothstep(4.0, 11.0, CAM_KM) : 0.0;              // above the cloud sheet or below it
+#endif
   if (hit && cover > 0.0) {
     vec3 P = normalize(rd * t0 - CENTER); vec3 p = toBody(P);
     float nv = max(dot(P, V), 0.03);
@@ -411,7 +432,35 @@ void main() {
     if (P_LIGHTNING > 0.0) col += lightning(p, nightW) * 0.35;
 #else
     Surf s = surface(p, foot, nightW);
-    vec3 N = toWorld(s.nrm); float nl = dot(N, SUN);
+    vec3 N = toWorld(s.nrm);
+#ifdef GROUND
+    float far_ = max(smoothstep(1200.0, 9000.0, ga.w), 1.0 - G_FADE), fm = PXANG * ga.w / sqrt(max(dot(gb.xyz, V), 0.04)); vec3 Ng = normalize(gb.xyz), lampN = Ng; bool sea = false;
+#ifdef TERRA
+    sea = s.h <= 0.0; if (!sea) N = normalize(mix(P, N, 0.45));                  // the globe's relief is exaggerated for the view from space
+#endif
+    if (sea) {
+      vec4 wv = fbmd(vec3(ga.xy * 0.05, TIME * 0.12), 1.0, 7, 0.55, fm * 0.05); N = normalize(P - (EAST * wv.x + NORTH * wv.y) * 0.05 * (1.0 - far_)); s.rough = mix(0.16, s.rough, far_);
+    } else {
+      N = normalize(mix(Ng, N, far_));
+      if (far_ < 1.0) {                    // grain that is finer than the mesh: hummocks, small pits, grit
+        float w0 = 1.0 - far_; vec3 q = vec3(ga.xy, ga.z);
+        vec4 m1 = fbmd(q, 0.35, 10, 0.56, fm), m2 = fbmd(q + 91.0, 0.021, 5, 0.55, fm); vec3 g = m1.xyz * 0.050 + m2.xyz * 0.10;
+#ifdef ROCKY
+        if (ga.w < 160.0 && P_CRATER > 0.05) for (int i = 0; i < 3; i++) { float fr1, f = 0.33 * pw(2.3, float(i)), wg = sat(1.7 - fm * f * 7.0); if (wg > 0.0) g += craterLayer(vec3(ga.xy, 0.0), f, 0.36 * P_CRATER, float(i) * 9.0, fr1).xyz * wg * 0.42; }
+        if (P_DUNES > 0.0) { float rp = ga.x * 2.4 + 2.2 * noise3(vec3(ga.xy * 0.09, 1.0)) + 0.5 * m1.w, wr = sat(1.4 - fm * 5.0) * smoothstep(-0.25, 0.25, noise3(vec3(ga.xy * 0.017, 6.0))) * P_DUNES; g.x += cos(rp * 3.1) * 0.20 * wr; }
+#endif
+        N = normalize(N - (EAST * g.x + NORTH * g.y + UPV * g.z * 0.3) * w0);
+        float grit = noise3(q * 9.0) * sat(1.5 - fm * 18.0) + 0.7 * noise3(q * 31.0) * sat(1.5 - fm * 62.0);
+        s.alb *= 1.0 + w0 * (0.30 * m1.w + 0.34 * m2.w + 0.22 * grit); s.alb *= 1.0 - 0.45 * w0 * smoothstep(0.42, 0.62, noise3(q * 5.3) + 0.25 * m1.w) * sat(1.5 - fm * 11.0);
+        if (gc.w > 0.5) {                  // wheel tracks: pressed, darker, with the cleats' print
+          float e = 1.0 - smoothstep(0.80, 1.0, abs(gc.x)), ck = abs(fract(gc.y * 8.3 + abs(gc.x) * 0.45) - 0.5) * 2.0, pr = mix(0.5, smoothstep(0.25, 0.55, ck), sat(1.5 - fm * 14.0));
+          s.alb *= 1.0 - e * (0.20 + 0.26 * pr); N = normalize(N + (EAST * 0.6 + NORTH * 0.8) * (pr - 0.5) * 0.22 * e);
+        }
+      }
+    }
+    lampN = N; sun *= mix(gb.w * craftShadow(rd * ga.w, Ng), 1.0, 1.0 - G_FADE);
+#endif
+    float nl = dot(N, SUN);
     // Airless regolith is flat-lit (Lommel-Seeliger); vegetated/ocean surfaces are Lambertian.
     float nlc = sat(nl) * smoothstep(-0.03, 0.05, mu + 0.02 * float(ATM_ON < 0.5));
     float dif = ATM_ON > 0.5 ? nlc : nlc * mix(1.0, 1.55 / (1.0 + max(dot(N, V), 0.0) / max(nlc, 0.05)), 0.55);
@@ -427,24 +476,41 @@ void main() {
       float relief = sat(1.0 + 1.5 * (cd - cs) - 0.18 * cd);
       cld = vec3(0.86, 0.875, 0.89) * (sat(mu * 0.92 + 0.05) * relief * sun + skyAmb * 1.3 + sat(dot(P, SUN2)) * sun2);
       cd = thick * 0.95;
+#ifdef GROUND
+      cd *= over; shad = mix(1.0, shad, 0.85);
+#endif
     }
 #endif
     col = s.alb * (dif * sun * shad + skyAmb + sat(dot(N, SUN2)) * sun2);
     if (nl > 0.0) { vec3 H = normalize(V + SUN); float F = s.spec + (1.0 - s.spec) * pw(1.0 - sat(dot(V, H)), 5.0);
       col += min(ggxSpec(N, V, SUN, s.rough), 60.0) * F * sat(nl) * sun * shad * 0.9; }
+#ifdef GROUND
+    if (bd.d[32].w > 0.0) {                // lamps of the craft
+      vec3 l = bd.d[32].xyz - rd * ga.w; float d2 = dot(l, l); l /= sqrt(d2); float c0 = bd.d[33].w;
+      col += s.alb * vec3(1.0, 0.93, 0.82) * 26.0 * bd.d[32].w * smoothstep(c0, c0 + 0.17, dot(-l, bd.d[33].xyz)) * sat(dot(lampN, l) * 0.8 + 0.2) / (6.0 + d2);
+    }
+#endif
     col += s.emit * (0.25 + 0.75 * (1.0 - cd));
 #ifdef TERRA
     col = mix(col, cld, cd);
     if (P_LIGHTNING > 0.0) col += lightning(p, nightW) * cd * 0.6;
 #else
     if (P_HAZE > 0.0) {
+#ifdef GROUND
+      float hk = smoothstep(30.0, 140.0, CAM_KM);
+#else
+      const float hk = 1.0;
+#endif
       float hz = 0.5 + 0.5 * noise3(vec3(p.xy * 0.7, p.z * 6.0) + SEED) + 0.10 * p.z, thin = fbm(p * vec3(1.0, 1.0, 2.5) + SEED + vec3(DAYS * 0.01, 0.0, 0.0), 2.2, 6, 0.55, foot);
       vec3 deck = mix(vec3(0.66, 0.37, 0.115), vec3(0.80, 0.52, 0.21), sat(hz)) * (1.0 + 0.10 * thin);
       deck = mix(deck, vec3(0.42, 0.22, 0.09), 0.6 * smoothstep(0.72, 0.92, p.z));                 // darker polar hood
-      col = mix(col, deck * sat(mu * 0.90 + 0.10) * (0.62 + 0.38 * pw(nv, 0.4)) * sun, P_HAZE * (0.90 + 0.06 * smoothstep(0.2, -0.2, thin)));
+      col = mix(col, deck * sat(mu * 0.90 + 0.10) * (0.62 + 0.38 * pw(nv, 0.4)) * sun, hk * P_HAZE * (0.90 + 0.06 * smoothstep(0.2, -0.2, thin)));
     }
     if (ATM_ON > 0.5 && P_CLOUD > 0.0) {   // volcanic ash
       float ash = smoothstep(0.02, 0.5, fbm(p * vec3(1, 1, 2.2) + SEED + vec3(DAYS * .02, 0, 0), 2.3, octs(8), 0.6, foot) + 0.25 * P_CLOUD - 0.05) * P_CLOUD;
+#ifdef GROUND
+      ash *= over;
+#endif
       col = mix(col, vec3(0.23, 0.18, 0.13) * (sat(mu) * sun + skyAmb), ash * 0.75);
     }
 #endif
@@ -480,6 +546,19 @@ void main() {
       }
       float ta = dot(T, vec3(0.3333));
       col = col * T + L; alpha = 1.0 - (1.0 - alpha) * ta;
+#ifdef GROUND
+      if (!hit && over < 1.0) {              // sky seen from below: cloud sheet overhead, daylight hides the stars
+        float day = dot(L, vec3(0.3333)); alpha = max(alpha, sat(day * 9.0));
+#ifdef TERRA
+        float c0, c1; if (P_CLOUD > 0.0 && dot(rd, UPV) > 0.01 && hitSphere(CENTER, rd, 1.0 + 7.0 / RADIUS_KM, c0, c1)) {
+          vec3 Pc = normalize(rd * c1 - CENTER), pc = toBody(Pc); float fc = PXANG * c1 / max(dot(rd, Pc), 0.05), dn = cloudDensity(pc, fc, octs(12)), mc = dot(Pc, SUN), up_ = cloudDensity(normalize(pc + toBody(SUN) * 0.0012), max(fc, 0.0006), 8);
+          float a = smoothstep(0.03, 0.70, dn) * 0.94 * (1.0 - over) * smoothstep(0.010, 0.10, dot(rd, UPV)); vec3 lit = SUN_C * SUN_I * sunTransmit(1.0 + 7.0 / RADIUS_KM, mc) * smoothstep(-0.05, 0.12, mc);
+          vec3 cc = lit * (0.30 * exp(-1.6 * dn) + 0.20 + 0.55 * exp(-3.0 * up_) * (0.35 + phaseM(dot(rd, SUN), 0.62) * 2.2)) * 0.62 + L * 0.35; vec3 vis = mix(vec3(1.0), T, 0.75);
+          col = mix(col, cc * vis + L * (1.0 - vis), a); alpha = max(alpha, a);
+        }
+#endif
+      }
+#endif
 #ifndef GAS
       if (P_AURORA > 0.0 && cover < 0.5) { vec3 q = toBody(normalize(rd * mid - CENTER)); float ov = exp(-sq((abs(q.z) - 0.93) * 26.0));
         col += vec3(0.10, 0.55, 0.28) * ov * exp(-sq((imp - 1.0) / ATM_TOP - 0.7) * 9.0) * sat(0.3 + noise3(q * 26.0 + TIME * 0.1)) * 0.10 * P_AURORA; }

@@ -12,6 +12,10 @@ class Spacecraft:
     """
     NAME = "ISV MERIDIAN"
     HULL_RADIUS = 0.034     # km
+    craft = ""               # "lander" or "rover" for the landing craft
+    EYE = np.array([0.0, 22.05, 1.62])      # pilot eye point, m
+    VIEW = (125.0, 48.0, 900.0)             # chase camera distance: start, nearest, farthest
+    gaze = 0.0                      # where the pilot's head rests, rad above the nose
 
     def __init__(self):
         self.ref = None
@@ -51,7 +55,7 @@ class Spacecraft:
         r, f, u = self.axes
         d = op.unit(direction)
         err = math.acos(max(-1.0, min(1.0, float(f @ d))))
-        axis = np.cross(f, d)
+        axis = op.cross(f, d)
         if op.norm(axis) < 1e-9:
             axis = u if err > 1 else np.zeros(3)
         if err > 1e-9 and op.norm(axis) > 0:

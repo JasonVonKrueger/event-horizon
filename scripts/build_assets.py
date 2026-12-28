@@ -16,6 +16,7 @@ from mathutils.bvhtree import BVHTree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import configuration as cfg
 import cockpit_model
+import landing_model
 from procedural_generation import ROCK_VARIANTS
 
 # name: (rgb, metallic, roughness, emission, panel size m, shader kind, lamp id)
@@ -743,10 +744,31 @@ def export(objects, path, ao=0, dist=1.0, normalise=False, eye=None):
     print(f"EXPORT {os.path.basename(path)}: {len(P) // 3} tris")
 
 
+def build_landing(root, A):
+    """Lander and rover. Returns their collections so the .blend can lay them out."""
+    out = [collection(n, root) for n in ("Lander Halcyon", "Halcyon Cabin", "Halcyon Glass", "Rover Sandpiper", "Rover Wheel")]
+    lander, cabin, glass, rover, wheel = out
+    landing_model.build_lander(Part, lander)
+    landing_model.build_cabin(Part, cabin, glass)
+    landing_model.build_rover(Part, rover)
+    landing_model.build_wheel(Part, wheel)
+    bpy.context.view_layer.update()
+    export(lander.objects, f"{A}/landing/lander.npz", 24, 1.6)
+    export(cabin.objects, f"{A}/landing/cabin.npz", 28, .5, eye=landing_model.Lander.EYE)
+    export(glass.objects, f"{A}/landing/cabin_glass.npz")
+    export(rover.objects, f"{A}/landing/rover.npz", 28, .8, eye=landing_model.Rover.EYE)
+    export(wheel.objects, f"{A}/landing/wheel.npz", 20, .25)
+    return out
+
+
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     A = os.path.join(cfg.ROOT, "assets")
     root = collection("EVENT HORIZON")
+    if "landing" in sys.argv:           # quick rebuild of the landing craft only; the .blend is left alone
+        build_landing(root, A)
+        print("LANDING ASSETS OK")
+        sys.exit()
     hull, cock, glass = collection("Spacecraft Exterior", root), collection("Cockpit", root), collection("Cockpit Glass", root)
     stat, sat, rock = collection("Erebus Station", root), collection("Relay Satellite", root), collection("Asteroids", root)
     build_hull(hull)
@@ -771,6 +793,9 @@ def main():
                 export([o], f"{A}/asteroids/rock_{i:02d}_lod{lod}.npz", normalise=True)
             elif lod == 0:
                 export([o], f"{A}/asteroids/nucleus.npz", normalise=True)
+    for c, at in zip(build_landing(root, A), ((-60, 0, 0), (-60, 0, 0), (-60, 0, 0), (-60, 14, 0), (-56, 14, .42))):
+        for o in c.objects:
+            o.location = at
     rock_material(rocks[0][1].node_group)
     for o in stat.objects:
         o.location = (0, 220, 0)

@@ -487,6 +487,172 @@ class Flight(unittest.TestCase):
         self.assertGreater(op.norm(sim.ship.pos - rock[:3]), rock[3] * .9)
 
 
+def in_orbit(name, system="helios"):
+    """The Meridian in a circular orbit, with terrain built in step with the simulation."""
+    s = Simulation()
+    s.threaded = False
+    if system != "helios":
+        s._load_system(system)
+    b = s.system.by_name[name]
+    d = op.unit([.5, .8, .33])
+    s.ship.ref, s.ship.pos = b, d * b.safe_distance
+    s.ship.vel = op.unit(np.cross([0, 0, 1.0], d)) * op.circular_velocity(b.mu, b.safe_distance)
+    s.ship.coasting = True
+    return s
+
+
+def grounded(name="Selene"):
+    """Lander just above its chosen site, then down by itself."""
+    s = in_orbit(name)
+    s.command("lander")
+    s.command("autopilot")
+    e = s.exp
+    for h in (9000, 60):
+        e.lander.p = e.site * (e.terrain.R + e.terrain.height(*e.terrain.to_xy(e.site)) + h)
+        e._ground(True)
+    e.lander.v[:] = 0
+    run(s, 60, lambda: e.landed or s.destroyed)
+    return s
+
+
+class Landing(unittest.TestCase):
+    def there_and_back(self, name, system="helios"):
+        s = in_orbit(name, system)
+        ship = s.ship
+        s.nav.target = s.system.root
+        self.assertTrue(s.command("lander"))
+        e = s.exp
+        s.command("autopilot")
+        self.assertIsNotNone(run(s, 200, lambda: e.landed or s.destroyed))
+        self.assertIsNone(s.destroyed)
+        self.assertFalse(e.terrain.is_water(*e.xy))
+        self.assertGreater(e.lander.integrity, .99)
+        tilt = math.degrees(math.acos(float(op.quat_matrix(e.lander.b)[:, 2] @ op.unit(e.lander.p))))
+        self.assertLess(tilt, 15)
+        s.command("lander")
+        self.assertEqual(s.ship.craft, "rover")
+        s.controls.held.add("forward")
+        run(s, 6)
+        self.assertGreater(e.rover.odometer, 12)
+        self.assertGreater(float(op.quat_matrix(e.rover.b)[:, 2] @ op.unit(e.rover.p)), .8)
+        s.controls.clear()
+        s.controls.held.add("brake")
+        self.assertIsNotNone(run(s, 20, lambda: e.rover.fixed))
+        s.controls.clear()
+        s.command("lander")                                    # too far away to board
+        self.assertTrue(e.driving)
+        x, y = e.terrain.to_xy(op.unit(e.lander.p))
+        e._stand(e.rover, x + 6, y + 6, op.quat_matrix(e.rover.b)[:, 1])
+        s.command("lander")
+        self.assertFalse(e.driving)
+        s.command("orbit")
+        self.assertIsNotNone(run(s, 200, lambda: s.exp is None or s.destroyed))
+        self.assertIsNone(s.destroyed)
+        self.assertIs(s.ship, ship)
+        self.assertIs(s.nav.target, s.system.root)
+        a, ecc, *_ = op.orbit_elements(ship.pos, ship.vel, ship.ref.mu)
+        self.assertLess(ecc, .01)                              # the Meridian never left her orbit
+
+    def test_moon(self): self.there_and_back("Selene")
+    def test_earth(self): self.there_and_back("Aurelia")
+    def test_mars(self): self.there_and_back("Rhodan")
+    def test_ice(self): self.there_and_back("Ysolde")
+    def test_other_star(self): self.there_and_back("Ignis", "nyx")
+
+    def test_only_from_orbit_of_solid_ground(self):
+        s = Simulation()
+        for name in ("Goliath", "Helios"):
+            s.ship.ref = s.system.by_name[name] if name in s.system.by_name else s.system.root
+            s.ship.pos, s.ship.coasting = np.array([s.ship.ref.radius * 3, 0, 0]), True
+            s.command("lander")
+            self.assertIsNone(s.exp, name)
+        s.ship.ref = s.system.by_name["Selene"]
+        s.ship.pos, s.ship.vel, s.ship.coasting = np.array([3000.0, 0, 0]), np.array([0, 5.0, 0]), False
+        s.command("lander")
+        self.assertIsNone(s.exp)
+
+    def test_ground_is_the_same_every_time(self):
+        from terrain import Terrain
+        b = Simulation().system.by_name["Selene"]
+        d, h = op.unit([.3, -.5, .4]), []
+        for first in (d, op.unit([.32, -.5, .4])):              # arriving by another way
+            t = Terrain(b, False)
+            t._set_anchor(d)
+            t.update(first, 5000, d, True)
+            t.update(d, 2, d, True)
+            h.append(t.height(*t.to_xy(d)))
+        self.assertAlmostEqual(*h, places=2)
+
+    def test_parked_things_stay_put(self):
+        s = grounded()
+        e = s.exp
+        s.command("lander")
+        run(s, 3)
+        p, q = e.rover.p.copy(), e.lander.p.copy()
+        for _ in range(4):
+            s.command("time_faster")
+        self.assertGreater(s.time_scale, 1)
+        run(s, 5)
+        s.set_time_index(0)
+        run(s, 1)
+        self.assertLess(op.norm(e.rover.p - p), .05)
+        self.assertLess(op.norm(e.lander.p - q), .01)
+
+    def test_crash_brings_you_back(self):
+        s = grounded()
+        e = s.exp
+        e._lift()
+        e.lander.p = op.unit(e.lander.p) * (op.norm(e.lander.p) + 40)
+        e.lander.v = -op.unit(e.lander.p) * 40
+        e.mode, e.lander.coasting = None, True
+        run(s, 5, lambda: s.destroyed)
+        self.assertTrue(s.destroyed)
+        run(s, 7)
+        self.assertIsNone(s.exp)
+        self.assertIsNone(s.destroyed)
+        self.assertEqual(s.ship.craft, "")
+
+    def test_rover_avoids_water(self):
+        s = grounded("Aurelia")
+        e = s.exp
+        s.command("lander")
+        wet = e.terrain.is_water
+        x0, y0 = e.terrain.to_xy(op.unit(e.rover.p))
+        e.terrain.is_water = lambda x, y: math.hypot(x - x0, y - y0) > 20
+        s.controls.held.add("forward")
+        run(s, 12)
+        x, y = e.terrain.to_xy(op.unit(e.rover.p))
+        self.assertLess(math.hypot(x - x0, y - y0), 21)
+        e.terrain.is_water = wet
+
+    def test_new_voyage_during_expedition(self):
+        s = grounded()
+        s.new_game()
+        self.assertIsNone(s.exp)
+        run(s, 1)
+        self.assertEqual((s.ship.craft, s.ship.ref.name), ("", "Aurelia"))
+
+    def test_save_on_the_ground(self):
+        s = grounded()
+        s.command("lander")
+        s.controls.held.add("forward")
+        run(s, 4)
+        s.controls.clear()
+        z = Simulation()
+        z.threaded = False
+        path = save_system.save(s, "test_landing")
+        save_system.load(z, "test_landing")
+        os.remove(path)
+        a, b = s.exp, z.exp
+        self.assertTrue(b.driving and b.landed)
+        self.assertIs(z.nav.target, b.marks["lander"])
+        self.assertLess(op.norm(a.rover.p - b.rover.p), .1)
+        self.assertLess(op.norm(a.mother.pos - b.mother.pos), 1e-3)
+        run(z, 2)
+        self.assertIsNone(z.destroyed)
+        self.assertLess(op.norm(z.exp.lander.p - a.lander.p), .1)
+
+
 class SaveLoad(unittest.TestCase):
     def test_round_trip(self):
         sim = Simulation()
